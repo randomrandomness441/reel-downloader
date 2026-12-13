@@ -1,0 +1,8 @@
+# Local secrets written by `elevenlabs onboard`
+/.env
+
+# reel-downloader: the browser profile and cookies hold your Instagram login
+node_modules/
+/data/
+/downloads/
+/test/tmp/

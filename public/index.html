@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reel Downloader</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Reel Downloader</h1>
+    <div class="account">
+      <span id="login-pill" class="pill">Instagram: not opened yet</span>
+      <button id="login-btn" class="ghost">Sign in to Instagram</button>
+    </div>
+  </header>
+
+  <section class="panel">
+    <label class="grow">Hashtags <span class="hint">separate with commas or spaces, no # needed</span>
+      <input id="hashtags" type="text" placeholder="nikeedit, nikeedits, sneakeredit" autocomplete="off" spellcheck="false">
+    </label>
+    <label>Min views
+      <input id="min-views" type="number" min="0" step="10000">
+    </label>
+    <label>Reels to aim for <span class="hint">per hashtag, then it stops</span>
+      <input id="target" type="number" min="1" step="1">
+    </label>
+    <details class="advanced">
+      <summary>More settings</summary>
+      <label>Max scrolls per hashtag <input id="max-scrolls" type="number" min="1" step="1"></label>
+      <label>Max reels per hashtag <input id="max-reels" type="number" min="1" step="1"></label>
+      <label>Max reels to check per hashtag <input id="max-lookups" type="number" min="0" step="1"></label>
+    </details>
+    <div class="actions">
+      <button id="search-btn" class="primary">Search</button>
+      <button id="stop-search-btn" class="ghost" hidden>Stop search</button>
+    </div>
+  </section>
+
+  <div class="statusbar"><span id="status">Ready.</span><span id="counter"></span></div>
+
+  <section class="toolbar">
+    <div class="filters">
+      <button class="chip on" data-filter="all">All <b>0</b></button>
+      <button class="chip" data-filter="selected">Selected <b>0</b></button>
+      <button class="chip" data-filter="todo">Not downloaded <b>0</b></button>
+      <button class="chip" data-filter="downloaded">Downloaded <b>0</b></button>
+    </div>
+    <div class="actions">
+      <button id="select-all" class="ghost">Select all</button>
+      <button id="select-none" class="ghost">Select none</button>
+      <button id="clear-btn" class="ghost">Clear list</button>
+      <button id="download-btn" class="primary" disabled>Download selected</button>
+      <button id="stop-download-btn" class="ghost" hidden>Stop download</button>
+    </div>
+  </section>
+  <div class="progress"><div id="progress-bar"></div></div>
+
+  <main id="grid" class="grid"></main>
+  <p id="empty" class="empty" hidden>No reels here yet. Type hashtags above and press Search.</p>
+
+  <script src="/app.js"></script>
+</body>
+</html>
