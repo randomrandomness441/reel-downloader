@@ -23,22 +23,27 @@ const MIN_VIEWS = 100000;
 const TAGS = ['aura', 'auraedits'];
 const keep = process.argv.includes('--keep');
 
-function ensureSample() {
+/** The usual copy of a reel (H.264) and, for its best copy, the picture (VP9) and the sound. */
+function ensureSamples() {
   fs.mkdirSync(TMP, { recursive: true });
-  const file = path.join(TMP, 'sample.mp4');
-  if (!fs.existsSync(file) || fs.statSync(file).size < 100_000) {
-    execFileSync(
-      'ffmpeg',
-      ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=duration=3:size=480x270:rate=24', '-c:v', 'libx264', '-b:v', '1M', '-pix_fmt', 'yuv420p', file],
-      { stdio: 'inherit' },
-    );
-  }
-  return file;
+  const make = (name, args, min = 100_000) => {
+    const file = path.join(TMP, name);
+    if (!fs.existsSync(file) || fs.statSync(file).size < min) {
+      execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...args, file], { stdio: 'inherit' });
+    }
+    return file;
+  };
+  const picture = ['-f', 'lavfi', '-i', 'testsrc2=duration=3:size=480x270:rate=24'];
+  return {
+    sample: make('sample.mp4', [...picture, '-c:v', 'libx264', '-b:v', '1M', '-pix_fmt', 'yuv420p']),
+    best: make('sample-best.mp4', [...picture, '-c:v', 'libvpx-vp9', '-crf', '18', '-b:v', '0', '-pix_fmt', 'yuv420p']),
+    sound: make('sample-sound.m4a', ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=3', '-c:a', 'aac', '-b:a', '64k'], 1_000),
+  };
 }
 
 async function main() {
-  const sample = ensureSample();
-  const mock = await startMock({ sample });
+  const samples = ensureSamples();
+  const mock = await startMock(samples);
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'reel-dl-e2e-'));
   const browser = new InstagramBrowser({
     profileDir: path.join(work, 'profile'),
@@ -50,6 +55,7 @@ async function main() {
     dataDir: path.join(work, 'data'),
     downloadDir: path.join(work, 'downloads'),
     browser,
+    studio: false, // the remix studio has its own test
     fast: !keep,
     // Points yt-dlp at the stand-in's post page; normally the reel's own address is used.
     reelUrl: (reel) => `${mock.url}/p/${reel.code}/`,
@@ -119,6 +125,49 @@ async function main() {
     }
     assert.ok(events.filter((e) => e.type === 'status' && /resting/.test(e.message)).length >= 3, 'batches pause between each other');
 
+    step('the page: found reels wait under To download, ticked; two are downloaded from the page');
+    {
+      const { chromium } = require('playwright');
+      const ui = await chromium.launch({ channel: 'chrome', headless: true });
+      const page = await ui.newPage({ viewport: { width: 1280, height: 860 } });
+      const errors = [];
+      page.on('pageerror', (err) => errors.push(err.message));
+      await page.goto(base);
+      const total = app.store.list().length;
+      await page.waitForFunction((n) => document.querySelectorAll('#grid-todo .card').length === n, total, { timeout: 30000 });
+      await page.waitForTimeout(800);
+      assert.equal(await page.locator('#sec-downloaded').isHidden(), true, 'nothing is downloaded yet');
+      assert.equal(await page.locator('#download-btn').textContent(), `Download ${total}`, 'new finds start ticked, with the count on the button');
+      fs.mkdirSync(TMP, { recursive: true });
+      await page.screenshot({ path: path.join(TMP, 'ui-found.png') });
+      await page.click('#tick-todo');
+      assert.equal(await page.locator('#download-btn').isDisabled(), true, 'the ticks are cleared');
+      await page.locator('#grid-todo .card').nth(0).locator('.check').click();
+      await page.locator('#grid-todo .card').nth(1).locator('.check').click();
+      assert.equal(await page.locator('#download-btn').textContent(), 'Download 2');
+      const fromPage = waitFor((e) => e.type === 'download' && !e.running, 120000, 'the download started from the page');
+      await page.click('#download-btn');
+      assert.equal((await fromPage).ok, 2, 'two reels downloaded from the page');
+      // They move down to Downloaded, already ticked for the next step.
+      await page.waitForFunction(
+        (n) => document.querySelectorAll('#grid-downloaded .card.on').length === 2 && document.querySelectorAll('#grid-todo .card').length === n,
+        total - 2,
+        { timeout: 20000 },
+      );
+      assert.equal(
+        await page.locator('#tabs button[data-tab="downloaded"]').evaluate((b) => b.classList.contains('on')),
+        true,
+        'after a download the Downloaded tab is in front',
+      );
+      await page.click('#tabs button[data-tab="todo"]');
+      assert.equal(await page.locator('#sec-todo').isHidden(), false, 'a click brings its tab in front');
+      assert.equal(await page.locator('#sec-downloaded').isHidden(), true, 'and only that tab is in front');
+      await page.click('#tabs button[data-tab="downloaded"]');
+      await page.screenshot({ path: path.join(TMP, 'ui-downloaded.png') });
+      assert.deepEqual(errors, [], 'no errors in the page');
+      await ui.close();
+    }
+
     step('diagnostics: the search can be understood afterwards');
     const debug = await fetch(`${base}/api/debug`).then((r) => r.json());
     assert.ok(debug.diag.responses.some((r) => r.path === 'post-info-request' && r.harvested > 0), 'the view-count request is summarised');
@@ -130,7 +179,8 @@ async function main() {
     assert.equal((await post('/api/download', { ids, minViews: MIN_VIEWS })).queued, ids.length);
     const summary = await finished;
     const records = app.store.list();
-    assert.equal(summary.ok, ids.length);
+    assert.equal(summary.ok, ids.length - 2, 'the rest: two were already downloaded from the page');
+    assert.equal(summary.skipped, 2, 'those two are not fetched twice');
     assert.equal(summary.failed, 0, 'no failed downloads');
     assert.ok(records.every((r) => r.status === 'downloaded'), 'all marked downloaded');
     const files = fs.readdirSync(path.join(work, 'downloads'));
@@ -141,10 +191,18 @@ async function main() {
     }
     // Shortcodes ending in 3 carry an expired link in the stand-in, so they must take the slow road.
     const expired = ids.filter((code) => code.endsWith('3')).length;
+    // Ending in 5, the reel was uploaded in 1080p: its better copy is taken and joined.
+    const best = ids.filter((code) => code.endsWith('5'));
     const via = records.reduce((acc, r) => ({ ...acc, [r.via]: (acc[r.via] || 0) + 1 }), {});
+    assert.ok(best.length > 0, 'some kept reels have a better copy');
+    assert.equal(via.dash, best.length, `1080p uploads got their better copy (${JSON.stringify(via)})`);
     assert.equal(via.ytdlp, expired, `expired links went through yt-dlp (${JSON.stringify(via)})`);
-    assert.equal(via.direct, ids.length - expired, `working links were fetched directly (${JSON.stringify(via)})`);
+    assert.equal(via.direct, ids.length - expired - best.length, `the others were fetched directly (${JSON.stringify(via)})`);
     console.log(`${ids.length} reels: ${JSON.stringify(via)}`);
+    const joined = JSON.parse(
+      execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json', path.join(work, 'downloads', records.find((r) => r.via === 'dash').file)]),
+    );
+    assert.deepEqual(joined.streams.map((s) => `${s.codec_type}:${s.codec_name}`).sort(), ['audio:aac', 'video:vp9'], 'a better copy keeps its picture and gains its sound, unconverted');
     const archive = fs.readFileSync(path.join(work, 'data', 'archive.txt'), 'utf8').split('\n').filter((l) => l.includes('instagram'));
     assert.equal(archive.length, ids.length, 'the archive lists them all');
     assert.equal(fs.existsSync(path.join(work, 'data', 'cookies.txt')), false, 'the session file is deleted afterwards');
@@ -163,23 +221,26 @@ async function main() {
     console.log(`search ended with: ${last.message}`);
     assert.ok(/stopped|finished/i.test(last.message));
 
-    step('the page shows the grid and plays a downloaded reel');
+    step('the page shows what was downloaded and plays a reel');
     const { chromium } = require('playwright');
     const ui = await chromium.launch({ channel: 'chrome', headless: true });
     const page = await ui.newPage({ viewport: { width: 1280, height: 860 } });
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
     await page.goto(base);
-    await page.waitForFunction((n) => document.querySelectorAll('.card').length === n && document.querySelectorAll('.badge.downloaded').length === n, ids.length, {
+    // The Studio is off in this run, so the saved reels are simply "Downloaded".
+    await page.waitForFunction((n) => document.querySelectorAll('#grid-downloaded .card').length === n && document.querySelector('#sec-downloaded').hidden === false, ids.length, {
       timeout: 20000,
     });
+    assert.equal(await page.locator('#sec-todo').isHidden(), true, 'nothing is left to download');
     await page.waitForTimeout(600);
     fs.mkdirSync(TMP, { recursive: true });
     await page.screenshot({ path: path.join(TMP, 'ui.png') });
-    await page.locator('.card').first().locator('.play').click();
-    await page.waitForFunction(() => document.querySelector('.card video') && document.querySelector('.card video').readyState >= 1, null, {
-      timeout: 20000,
-    });
+    await page.locator('#grid-downloaded .card').first().click();
+    await page.waitForFunction(() => {
+      const v = document.querySelector('#grid-downloaded .card video');
+      return v && v.controls && !v.paused;
+    }, null, { timeout: 20000 });
     assert.deepEqual(errors, [], 'no errors in the page');
     const file = encodeURIComponent(app.store.list()[0].file);
     const range = await fetch(`${base}/files/${file}`, { headers: { Range: 'bytes=0-99' } });

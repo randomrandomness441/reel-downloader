@@ -1,9 +1,7 @@
-# Reel Downloader
+# Reel Studio
 
-Type one or more hashtags. It scrolls Instagram's results for them in a Chrome
-window you are signed into, finds the view count of each reel, keeps the ones with
-enough views, shows them in a grid with a play button and a checkbox, and downloads
-the ones you tick, ten at a time.
+One page that takes reels from Instagram and puts your song under them: type a hashtag,
+tick the reels you like, download them, then make them with a song.
 
 ## Run it
 
@@ -13,29 +11,72 @@ npm start
 ```
 
 Then open <http://localhost:4310> (it opens by itself). You need Google Chrome on
-this machine, and `yt-dlp` for the fallback path (`brew install yt-dlp`).
+this machine, and `yt-dlp` for the fallback path (`brew install yt-dlp`). Making videos
+needs `ffmpeg` and Demucs, which keeps the voice of a reel and drops its old music
+(`brew install ffmpeg`, `pipx install demucs`). Node 22.13 or newer.
 
 ## Sign in once
 
-Click **Sign in to Instagram**. A Chrome window opens; log in there as usual (two-factor
-codes work). The session is kept in `data/chrome-profile/`, so the next time it is
-already signed in.
+Open **Settings** (top right) and click **Sign in to Instagram**. A Chrome window
+opens; log in there as usual (two-factor codes work). The session is kept in
+`data/chrome-profile/`, so the next time it is already signed in.
 
 This is a separate Chrome profile. Your everyday Chrome is not touched.
 
 ## Use it
 
-1. Type hashtags, separated by commas or spaces (`aura, auraedits`). `#` is optional.
-2. Set **Min views** (100,000 by default) and press **Search**.
-3. It scrolls a little, checks the view counts of what it found, and repeats.
-   Reels that pass appear in the grid as they are checked, already ticked. It
-   stops a hashtag once **Reels to aim for** reels have passed.
-4. Untick what you do not want, press **Download selected**. Each reel shows
-   *Queued*, then *Downloading*, then *Downloaded*.
+The page has three tabs in a row, **To download**, **Downloaded** and **Finished**, each
+with its count. The tab in front shows its reels and its one button.
 
-Click a reel's play button to watch it inside the grid. Click **Stop search** or
-**Stop download** at any time; nothing is lost, and whatever was not finished is
-picked up next time.
+1. **Find.** Type hashtags in the search bar, separated by commas or spaces
+   (`aura, kobe`). `#` is optional. Press **Find reels**. It scrolls Instagram's
+   results in the Chrome window you are signed into, checks the view count of each
+   reel, and keeps the ones with enough views (100,000 by default; change it under
+   **Settings**).
+2. **To download.** Reels that pass appear here as they are checked, already ticked,
+   each with its views and its sharpness (`720p`, `1080p`). Click a reel to watch
+   it. Untick what you do not want and press **Download**. The best copy Instagram
+   has is taken: a reel uploaded in 1080p comes in 1080p.
+3. **Downloaded.** What you saved arrives here, already ticked, and this tab comes to
+   the front. Tick the reels to give the song to and press **Make reels**. A card
+   marked *too long* does not fit the song. **Open folder** shows where the reels are
+   kept on this computer: `downloads/`, one file per reel.
+4. **Finished.** Each made video appears here as it is done. Click a reel to play
+   it; **Save** takes the video to your Mac, and **Open folder** shows `output/`, where
+   every finished video is kept, one folder per reel.
+
+Nothing is made from a reel until you tick it under **Downloaded**. Press **Stop**
+next to **Find reels** or **Download** at any time; nothing is lost, and whatever was
+not finished is picked up next time. The line at the bottom says what is happening,
+and **Details** shows the pipeline: what is waiting, what failed, and a **Keep /
+Mute** switch for each reel.
+
+## The song, and how it fits a reel
+
+Click the song's name at the top right (or **Add a song**). Upload the part of a song
+you want, as an audio file, say at which second it should start and how loud it should
+be, and paste its lyrics if you like. A line may begin with its time in the song, like
+`[00:31.20] this line`.
+
+The length of the song part decides how it fits a reel:
+
+- a second or more longer than the reel: the whole song, with photos and lyrics after the reel;
+- within a second of the reel: the shorter of the two;
+- the reel up to 3 seconds longer: the reel is cut to the song;
+- the reel longer than that: *too long*, and nothing is made.
+
+A reel starts muted: you hear only the song. To keep a reel's own voice as well (a
+voice-over, for example), switch it to **Keep** under **Details**. A picked reel gets a
+video with every song; select a song in the Songs list to see its finished videos.
+
+**Photos** (under **Settings**) fill the time after a reel ends, one every few seconds
+with the lyrics on top, and sit blurred behind reels that are not upright. With no
+photos, stills from the reel itself are used.
+
+Change a song's start, volume or lyrics, or switch a reel between Mute and Keep, and
+only the videos that depend on it are made again. **Make all again** redoes every video
+of a song with other random photos. On a Mac the app keeps the computer awake while it
+has work, so a batch is finished even if you step away.
 
 ## What Instagram's page gives, and what it does not
 
@@ -49,6 +90,11 @@ Checked against the real site on 2026-12-14:
   returns an empty view count too.
 - So the view count of each reel comes from **one small request per reel**, the same
   request the site uses for a post's details.
+- **The best copy of a reel is not always the one listed.** A reel uploaded in 1080p is
+  listed at 720p. The same request also carries a second list in which the 1080p copy sits,
+  as a picture file and a sound file. The app takes that copy when it exists, joins the two
+  on this machine, and shows the sharpness on each card (`720p`, `1080p`). A reel uploaded
+  in 720p has nothing better anywhere.
 
 ## How it avoids getting the account flagged
 
@@ -73,24 +119,31 @@ it for a few hours.
 
 ## Settings
 
+Under **Settings** at the top right:
+
 | Setting | Meaning |
 |---|---|
-| Min views | Only reels at or above this count are shown |
+| Min views | Only reels at or above this count are kept (100,000) |
 | Reels to aim for | Per hashtag: stop once this many have passed (50). A reel found under several hashtags is one card |
 | Max scrolls per hashtag | Hard stop for scrolling one page (80) |
 | Max reels per hashtag | Stop scrolling once this many videos are seen (400) |
 | Max reels to check per hashtag | How many view counts may be looked up (300). Reels beyond it are left unchecked |
 
+**Clear the To download list** forgets the reels that were found but not downloaded.
+Downloaded reels and finished videos are not touched.
+
 To change the pacing, edit the numbers at the top of `src/search.js` and `src/download.js`.
 
 ## Where things go
 
-- `downloads/` — the videos, named `<account>_<reel id>.mp4`
-- `data/state.json` — the list, so the grid and *Downloaded* marks survive a restart
+- `downloads/` — the reels, named `<account>_<reel id>.mp4`
+- `data/state.json` — the list of found reels, so it survives a restart
+- `data/studio.db` — the Studio's own tables: which reels are picked, the songs, the videos
 - `data/archive.txt` — every reel already saved, so nothing is downloaded twice
 - `data/chrome-profile/` — the signed-in Chrome profile
+- `output/` — the finished videos, one folder per reel
 
-`data/` and `downloads/` are in `.gitignore`.
+`data/`, `downloads/` and `output/` are in `.gitignore`.
 
 ## When a search finds nothing
 
@@ -117,10 +170,13 @@ Chrome window. Both only read; neither contacts Instagram.
 npm test
 ```
 
-`test/unit.js` checks the data reading and saving. `test/e2e.js` runs the whole app,
-in headless Chrome, against `test/mock-instagram.js`, a stand-in shaped after the real
-site: a keyword results page with video tiles and no counts, a per-post details
-request, photos mixed in that must be skipped, expired links that force the yt-dlp
-fallback, and refused requests that force opening the post. Then a download of every
-reel, a stop, and the grid page. Pass `--keep` to watch the browser:
-`node test/e2e.js --keep`.
+`test/unit.js` checks the data reading and saving. `test/studio.js` checks the timing
+rule, lyric timing and tables, and `test/studio-e2e.js` runs the pipeline on short seed
+clips, with Demucs replaced by a plain audio extraction, and checks the page around it.
+`test/e2e.js` runs the whole app, in headless Chrome, against `test/mock-instagram.js`, a
+stand-in shaped after the real site: a keyword results page with video tiles and no
+counts, a per-post details request, photos mixed in that must be skipped, expired links
+that force the yt-dlp fallback, refused requests that force opening the post, and 1080p
+uploads whose best copy sits in the DASH manifest. Then reels are downloaded from the
+page itself, the rest through the same route the page uses, and the page is checked
+again. Pass `--keep` to watch the browser: `node test/e2e.js --keep`.

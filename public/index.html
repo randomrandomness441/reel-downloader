@@ -3,61 +3,197 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Reel Downloader</title>
+  <title>Reel Studio</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="top">
-    <h1>Reel Downloader</h1>
-    <div class="account">
-      <span id="login-pill" class="pill">Instagram: not opened yet</span>
-      <button id="login-btn" class="ghost">Sign in to Instagram</button>
-    </div>
+    <h1>Reel Studio</h1>
+    <span class="spacer"></span>
+    <button id="song-btn" class="quiet">Add a song</button>
+    <button id="settings-btn" class="quiet">Settings</button>
   </header>
 
-  <section class="panel">
-    <label class="grow">Hashtags <span class="hint">separate with commas or spaces, no # needed</span>
-      <input id="hashtags" type="text" placeholder="nikeedit, nikeedits, sneakeredit" autocomplete="off" spellcheck="false">
-    </label>
-    <label>Min views
-      <input id="min-views" type="number" min="0" step="10000">
-    </label>
-    <label>Reels to aim for <span class="hint">per hashtag, then it stops</span>
-      <input id="target" type="number" min="1" step="1">
-    </label>
-    <details class="advanced">
-      <summary>More settings</summary>
-      <label>Max scrolls per hashtag <input id="max-scrolls" type="number" min="1" step="1"></label>
-      <label>Max reels per hashtag <input id="max-reels" type="number" min="1" step="1"></label>
-      <label>Max reels to check per hashtag <input id="max-lookups" type="number" min="0" step="1"></label>
-    </details>
-    <div class="actions">
-      <button id="search-btn" class="primary">Search</button>
-      <button id="stop-search-btn" class="ghost" hidden>Stop search</button>
-    </div>
-  </section>
+  <form id="find" class="find">
+    <input id="hashtags" type="text" placeholder="Find reels by hashtag, like aura or kobe" autocomplete="off" spellcheck="false">
+    <button id="search-btn" class="primary" type="submit">Find reels</button>
+    <button id="stop-search-btn" class="quiet" type="button" hidden>Stop</button>
+  </form>
 
-  <div class="statusbar"><span id="status">Ready.</span><span id="counter"></span></div>
-
-  <section class="toolbar">
-    <div class="filters">
-      <button class="chip on" data-filter="all">All <b>0</b></button>
-      <button class="chip" data-filter="selected">Selected <b>0</b></button>
-      <button class="chip" data-filter="todo">Not downloaded <b>0</b></button>
-      <button class="chip" data-filter="downloaded">Downloaded <b>0</b></button>
+  <main>
+    <div id="start" class="start" hidden>
+      <h2>Find reels.<br>Give them your song.</h2>
+      <p>Type a hashtag above. Tick the reels you like, download them, then make them with a song.</p>
     </div>
-    <div class="actions">
-      <button id="select-all" class="ghost">Select all</button>
-      <button id="select-none" class="ghost">Select none</button>
-      <button id="clear-btn" class="ghost">Clear list</button>
-      <button id="download-btn" class="primary" disabled>Download selected</button>
-      <button id="stop-download-btn" class="ghost" hidden>Stop download</button>
-    </div>
-  </section>
-  <div class="progress"><div id="progress-bar"></div></div>
 
-  <main id="grid" class="grid"></main>
-  <p id="empty" class="empty" hidden>No reels here yet. Type hashtags above and press Search.</p>
+    <!-- The job in three tabs: what is found, what is saved, what is made -->
+    <nav id="tabs" class="tabs" aria-label="Steps">
+      <button data-tab="todo">To download <span id="n-todo" class="count"></span></button>
+      <button data-tab="downloaded">Downloaded <span id="n-downloaded" class="count"></span></button>
+      <button data-tab="finished">Finished <span id="n-finished" class="count"></span></button>
+      <button data-tab="publish" id="tab-publish">Publish</button>
+    </nav>
+
+    <section id="sec-publish" class="pane" data-pane="publish" hidden>
+      <div class="panehead">
+        <p class="hint">Post finished reels through Instagram's official API. For now a test bench: one account, one video, one post at a time.</p>
+      </div>
+      <div class="boxes">
+        <div class="box">
+          <h3>Accounts</h3>
+          <p class="hint">Paste an access token from Meta for each login. It stays on this Mac and is not shown again.</p>
+          <div class="row">
+            <input id="token" type="password" placeholder="Access token" autocomplete="off" spellcheck="false">
+            <button id="connect" class="primary">Connect</button>
+          </div>
+          <div id="accounts" class="rows"></div>
+        </div>
+
+        <div class="box">
+          <h3>Sounds the API can attach</h3>
+          <p class="hint">Search by song or artist. If your song is not listed here, the API cannot attach it, and the sound has to be inside the video.</p>
+          <div class="row">
+            <select id="audio-account"></select>
+            <input id="audio-query" type="text" placeholder="Song or artist" autocomplete="off">
+            <button id="audio-search" class="quiet">Search</button>
+          </div>
+          <div id="audio-results" class="rows"></div>
+        </div>
+
+        <div class="box wide">
+          <h3>Test post</h3>
+          <div class="fields">
+            <label>Account <select id="post-account"></select></label>
+            <label>Video <select id="post-video"></select></label>
+            <div class="wide choices">Sound
+              <div class="choice"><input type="radio" name="sound" value="video" checked><span>Keep the sound that is in the video</span></div>
+              <div class="choice">
+                <input type="radio" name="sound" value="attach"><span>Attach a sound from the search, and keep the video's own sound at</span>
+                <select id="video-volume"><option value="1">1% (almost silent)</option><option value="10">10%</option><option value="50">50%</option><option value="100">100%, so both sound at full volume</option></select>
+              </div>
+              <select id="post-audio" hidden></select>
+            </div>
+            <label>Sound name <span class="hint">optional. Shown on the reel instead of "Original audio"; it can be set once</span>
+              <input id="audio-name" type="text" placeholder="Artist – Song">
+            </label>
+            <label>Caption <textarea id="caption" rows="2"></textarea></label>
+          </div>
+          <div class="row end">
+            <span id="post-result" class="hint"></span>
+            <button id="post" class="primary" disabled>Post test reel</button>
+          </div>
+          <div id="post-history" class="rows"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="sec-todo" class="pane" data-pane="todo" hidden>
+      <div class="panehead">
+        <p class="hint">Tick the reels to save from Instagram. Click a reel to watch it.</p>
+        <span class="spacer"></span>
+        <button id="tick-todo" class="quiet">Tick all</button>
+        <button id="stop-download-btn" class="quiet" hidden>Stop</button>
+        <button id="download-btn" class="primary" disabled>Download</button>
+      </div>
+      <div id="grid-todo" class="grid"></div>
+      <p id="empty-todo" class="empty" hidden>Nothing to download. Find reels by hashtag above.</p>
+    </section>
+
+    <section id="sec-downloaded" class="pane" data-pane="downloaded" hidden>
+      <div class="panehead">
+        <p id="downloaded-hint" class="hint">Tick the reels to give the song to.</p>
+        <span class="spacer"></span>
+        <button id="folder-downloads" class="quiet" title="Where the downloaded reels are kept">Open folder</button>
+        <button id="tick-downloaded" class="quiet">Tick the ones that fit</button>
+        <button id="make-btn" class="primary" disabled>Make reels</button>
+      </div>
+      <div id="grid-downloaded" class="grid"></div>
+      <p id="empty-downloaded" class="empty" hidden>Nothing waiting here. Downloaded reels wait on this tab until they are made.</p>
+    </section>
+
+    <section id="sec-finished" class="pane" data-pane="finished" hidden>
+      <div class="panehead">
+        <p class="hint">Click a reel to play it. Save takes the video to your Mac.</p>
+        <span class="spacer"></span>
+        <button id="folder-output" class="quiet" title="Where the finished videos are kept">Open folder</button>
+        <button id="again-btn" class="quiet" title="Make every video of this song again">Make all again</button>
+      </div>
+      <div id="grid-finished" class="grid"></div>
+      <p id="empty-finished" class="empty" hidden>No finished videos yet. Tick reels under Downloaded and press Make reels.</p>
+    </section>
+  </main>
+
+  <footer class="statusbar">
+    <div class="progress"><div id="progress-bar"></div></div>
+    <span id="status">Ready.</span>
+    <span class="spacer"></span>
+    <button id="activity-btn" class="quiet" hidden>Details</button>
+  </footer>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <div id="backdrop" class="backdrop" hidden>
+    <!-- Songs -->
+    <section id="sheet-songs" class="sheet" hidden>
+      <header class="sheethead">
+        <h2>Songs</h2><span class="spacer"></span>
+        <button class="primary" data-show-form>Add song</button>
+        <button class="quiet close" aria-label="Close">Done</button>
+      </header>
+      <p class="hint">The part of a song that goes under every reel you make. Select one to see its finished videos.</p>
+      <div id="songs" class="rows"></div>
+      <form id="song-form" class="fields" hidden>
+        <label class="wide">Audio file <span class="hint">mp3, wav, m4a, aac, flac, ogg</span><input id="song-file" type="file" accept=".mp3,.wav,.m4a,.aac,.flac,.ogg,audio/*"></label>
+        <label>Name <input id="song-name" type="text" placeholder="e.g. Rihaayi, first 40 seconds"></label>
+        <label>Start at <span class="hint">seconds into the song</span> <input id="song-start" type="number" min="0" step="0.1" value="0"></label>
+        <label>Volume <span class="hint">1 is as recorded</span> <input id="song-volume" type="number" min="0.05" max="4" step="0.05" value="1"></label>
+        <label class="wide">Lyrics <span class="hint">optional. A line may start with its time in the song, like [00:31.20]</span>
+          <textarea id="song-lyrics" rows="5" placeholder="[00:31.20] first line&#10;[00:35.80] second line"></textarea>
+        </label>
+        <div class="wide row end"><span id="song-msg" class="hint"></span><button type="button" class="quiet" data-hide-form>Cancel</button><button class="primary" type="submit">Add song</button></div>
+      </form>
+    </section>
+
+    <!-- Settings -->
+    <section id="sheet-settings" class="sheet" hidden>
+      <header class="sheethead"><h2>Settings</h2><span class="spacer"></span><button class="quiet close" aria-label="Close">Done</button></header>
+      <h3>Finding reels</h3>
+      <div class="fields">
+        <label>Minimum views <input id="min-views" type="number" min="0" step="10000"></label>
+        <label>Reels to aim for <span class="hint">per hashtag, then it stops</span> <input id="target" type="number" min="1" step="1"></label>
+        <details><summary>More</summary>
+          <div class="fields">
+            <label>Max scrolls per hashtag <input id="max-scrolls" type="number" min="1" step="1"></label>
+            <label>Max reels per hashtag <input id="max-reels" type="number" min="1" step="1"></label>
+            <label>Max reels to check per hashtag <input id="max-lookups" type="number" min="0" step="1"></label>
+          </div>
+        </details>
+        <div class="wide row"><button id="clear-btn" class="quiet">Clear the To download list</button></div>
+      </div>
+      <h3>Photos</h3>
+      <p class="hint">They fill the time after a reel ends, and sit blurred behind reels that are not upright. With none, stills from the reel itself are used.</p>
+      <label id="drop" class="drop"><input id="photo-files" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple hidden><b>Add photos</b> or drop them here</label>
+      <div id="photos" class="thumbs"></div>
+      <h3>Instagram</h3>
+      <div class="row"><span id="login-pill" class="pill"></span><button id="login-btn" class="quiet">Sign in to Instagram</button></div>
+    </section>
+
+    <!-- What the Studio is doing -->
+    <section id="sheet-activity" class="sheet wide" hidden>
+      <header class="sheethead"><h2>What the Studio is doing</h2><span class="spacer"></span><button class="quiet close" aria-label="Close">Done</button></header>
+      <p id="now-line" class="hint"></p>
+      <h3>Reels in the pipeline</h3>
+      <table class="tbl">
+        <thead><tr><th>Reel</th><th>Stage</th><th>Reel's own voice</th><th></th></tr></thead>
+        <tbody id="pipe"></tbody>
+      </table>
+      <h3>Videos</h3>
+      <table class="tbl">
+        <thead><tr><th>Reel</th><th>Song</th><th>Status</th><th>Why</th><th></th></tr></thead>
+        <tbody id="queue"></tbody>
+      </table>
+    </section>
+  </div>
 
   <script src="app.js"></script>
 </body>

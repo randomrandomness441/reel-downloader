@@ -5,11 +5,11 @@
   "description": "Find Instagram reels by hashtag, filter by views, pick them in a grid and download in safe batches.",
   "main": "src/server.js",
   "scripts": {
-    "start": "node src/server.js",
-    "test": "node test/unit.js && node test/e2e.js"
+    "start": "node --no-warnings=ExperimentalWarning src/server.js",
+    "test": "node --no-warnings=ExperimentalWarning test/unit.js && node --no-warnings=ExperimentalWarning test/studio.js && node --no-warnings=ExperimentalWarning test/publish.js && node --no-warnings=ExperimentalWarning test/publish-e2e.js && node --no-warnings=ExperimentalWarning test/studio-e2e.js && node --no-warnings=ExperimentalWarning test/e2e.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   },
   "dependencies": {
     "playwright": "^1.50.0"

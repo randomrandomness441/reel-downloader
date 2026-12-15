@@ -6,3 +6,5 @@ node_modules/
 /data/
 /downloads/
 /test/tmp/
+/output/
+.DS_Store

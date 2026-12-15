@@ -1,11 +1,12 @@
 'use strict';
 
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
+const { promisify } = require('node:util');
 const { wait, rand, isAbort } = require('./util');
 
 /** Delays in milliseconds. Ranges are [min, max]. Downloads run one at a time, never in parallel. */
@@ -30,17 +31,16 @@ const findFile = (dir, code) =>
 
 const secs = (ms) => `${Math.round(ms / 1000)}s`;
 
-/** Saves the video straight from Instagram's CDN. No Instagram API is involved. */
-async function fetchToFile(reel, { dir, userAgent, referer, onProgress, signal }) {
+/** Saves what a link points to in `tmp`. It comes straight from Instagram's CDN: no Instagram API is involved. */
+async function fetchTo(url, tmp, { userAgent, referer, onProgress, signal, minBytes = MIN_BYTES }) {
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   signal.addEventListener('abort', onAbort, { once: true });
-  const tmp = path.join(dir, `.${reel.code}.part`);
   try {
-    const res = await fetch(reel.videoUrl, { headers: { 'User-Agent': userAgent, Referer: referer, Accept: '*/*' }, signal: controller.signal });
+    const res = await fetch(url, { headers: { 'User-Agent': userAgent, Referer: referer, Accept: '*/*' }, signal: controller.signal });
     if (!res.ok) throw new Error(`the video link answered HTTP ${res.status}`);
     const type = res.headers.get('content-type') || '';
-    if (!/video|octet-stream|binary/i.test(type)) throw new Error(`the video link returned "${type || 'no content type'}" instead of a video`);
+    if (!/video|audio|octet-stream|binary/i.test(type)) throw new Error(`the video link returned "${type || 'no content type'}" instead of a video`);
     const total = Number(res.headers.get('content-length')) || null;
     let received = 0;
     let last = 0;
@@ -56,13 +56,55 @@ async function fetchToFile(reel, { dir, userAgent, referer, onProgress, signal }
       },
     });
     await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(tmp));
-    if (received < MIN_BYTES) throw new Error('the file is too small to be a reel');
-    const file = fileNameFor(reel);
-    await fsp.rename(tmp, path.join(dir, file));
-    return file;
+    if (received < minBytes) throw new Error('the file is too small to be a reel');
   } finally {
     signal.removeEventListener('abort', onAbort);
+  }
+}
+
+/** Saves the video straight from Instagram's CDN. No Instagram API is involved. */
+async function fetchToFile(reel, deps) {
+  const tmp = path.join(deps.dir, `.${reel.code}.part`);
+  try {
+    await fetchTo(reel.videoUrl, tmp, deps);
+    const file = fileNameFor(reel);
+    await fsp.rename(tmp, path.join(deps.dir, file));
+    return file;
+  } finally {
     await fsp.rm(tmp, { force: true }).catch(() => {});
+  }
+}
+
+const runProgram = promisify(execFile);
+
+/** Puts the picture and the sound of the best copy into one file. Nothing is converted. */
+async function joinCopy(video, audio, out) {
+  const tmp = path.join(path.dirname(out), `.${path.basename(out)}.part`);
+  try {
+    await runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', video, '-i', audio, '-c', 'copy', '-movflags', '+faststart', '-f', 'mp4', tmp]);
+    await fsp.rename(tmp, out);
+    return out;
+  } catch (err) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    if (err.code === 'ENOENT') throw new Error('ffmpeg is not installed');
+    throw new Error(String(err.stderr || err.message).trim().split('\n').pop() || 'ffmpeg could not join the files');
+  }
+}
+
+/**
+ * The best copy, when it is bigger than the usual one: the picture and the sound come as two
+ * files from the CDN and are joined here. No Instagram API is involved either.
+ */
+async function dashToFile(reel, deps) {
+  const video = path.join(deps.dir, `.${reel.code}.video.part`);
+  const audio = path.join(deps.dir, `.${reel.code}.audio.part`);
+  try {
+    await fetchTo(reel.dashVideo, video, deps);
+    await fetchTo(reel.dashAudio, audio, { ...deps, minBytes: 1024 });
+    return path.basename(await joinCopy(video, audio, path.join(deps.dir, fileNameFor(reel))));
+  } finally {
+    await fsp.rm(video, { force: true }).catch(() => {});
+    await fsp.rm(audio, { force: true }).catch(() => {});
   }
 }
 
@@ -121,13 +163,22 @@ async function ytdlpDownload(reel, deps) {
 
 async function downloadOne(reel, deps) {
   await fsp.mkdir(deps.dir, { recursive: true });
+  // A bigger copy exists (a reel uploaded in 1080p): take that one.
+  if (reel.dashVideo && reel.dashAudio && (reel.dashHeight || 0) > (reel.videoHeight || 0)) {
+    try {
+      return { ok: true, file: await dashToFile(reel, deps), via: 'dash' };
+    } catch (err) {
+      if (isAbort(err)) throw err;
+      deps.onFallback(`the best copy could not be fetched (${err.message}), taking the usual one`);
+    }
+  }
   if (reel.videoUrl) {
     try {
       const file = await fetchToFile(reel, deps);
       return { ok: true, file, via: 'direct' };
     } catch (err) {
       if (isAbort(err)) throw err;
-      deps.onFallback(err.message);
+      deps.onFallback(`the direct download failed (${err.message}), using yt-dlp`);
     }
   }
   return ytdlpDownload(reel, deps);
@@ -180,7 +231,7 @@ async function runDownload(codes, deps) {
           ...deps,
           reel,
           onProgress: (progress) => store.update(reel.code, { progress }),
-          onFallback: (reason) => emit({ type: 'toast', level: 'warn', message: `${reel.code}: direct download failed (${reason}), using yt-dlp` }),
+          onFallback: (reason) => emit({ type: 'toast', level: 'warn', message: `${reel.code}: ${reason}` }),
         });
       } catch (err) {
         if (isAbort(err)) throw err;

@@ -223,7 +223,11 @@ async function searchHashtag({ page, baseUrl, tag, job, store, emit, signal, pac
   const found = new Map();
   const add = (item, source) => found.set(item.code, mergeReel(found.get(item.code) || null, item, source));
   const passes = (reel) => reel.views != null && reel.views >= job.minViews;
-  const inGrid = (reel) => Boolean(store.get(reel.code) && store.get(reel.code).videoUrl);
+  // A reel found before its size was read in gets one more look, so it can have its better copy.
+  const inGrid = (reel) => {
+    const known = store.get(reel.code);
+    return Boolean(known && known.videoUrl && known.videoWidth != null);
+  };
   const keptFor = () => store.list().filter((reel) => reel.hashtags.includes(tag)).length;
 
   // Whatever the page fetches, or ships inside its own HTML, is read in passing at no extra cost.
