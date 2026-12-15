@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { harvestMedia, mergeReel, pkToCode } = require('../src/harvest');
+const { harvestMedia, mergeReel, pkToCode, bestDash } = require('../src/harvest');
 const { parseCount, parseHashtags } = require('../src/util');
 const { Store, Bus } = require('../src/store');
 const { findFile } = require('../src/download');
@@ -52,6 +52,42 @@ test('finds videos in a feed payload, skips photos, picks the best quality', () 
   assert.equal(reel.thumbnail, 'https://cdn/thumb.jpg');
   assert.equal(reel.duration, 12.5);
   assert.equal(items.get('Cccc3333333').views, 7);
+});
+
+test('a 1080p upload is found behind its 720p listing, with its sound as a file of its own', () => {
+  const item = {
+    pk: '2600000000000000009',
+    code: 'Cfff5555555',
+    media_type: 2,
+    play_count: 5,
+    video_versions: [{ url: 'https://cdn/720.mp4', width: 720, height: 1280 }],
+    video_dash_manifest:
+      '<MPD><Period><AdaptationSet contentType="video">' +
+      '<Representation id="a" bandwidth="400000" codecs="vp09" mimeType="video/mp4" width="720" height="1280"><BaseURL>https://cdn/d/720.mp4?a=1&amp;b=2</BaseURL></Representation>' +
+      '<Representation id="b" bandwidth="2800000" codecs="vp09" mimeType="video/mp4" width="1080" height="1920"><BaseURL>https://cdn/d/1080.mp4</BaseURL></Representation>' +
+      '</AdaptationSet><AdaptationSet contentType="audio">' +
+      '<Representation id="c" bandwidth="64000" codecs="mp4a.40.5" mimeType="audio/mp4"><BaseURL>https://cdn/d/audio.mp4</BaseURL></Representation>' +
+      '</AdaptationSet></Period></MPD>',
+  };
+  const reel = harvestMedia(item).get('Cfff5555555');
+  assert.equal(reel.videoUrl, 'https://cdn/720.mp4', 'the usual copy is still the one listed');
+  assert.deepEqual([reel.videoWidth, reel.videoHeight], [720, 1280]);
+  assert.deepEqual([reel.dashWidth, reel.dashHeight], [1080, 1920], 'the better copy is remembered');
+  assert.equal(reel.dashVideo, 'https://cdn/d/1080.mp4');
+  assert.equal(reel.dashAudio, 'https://cdn/d/audio.mp4');
+  assert.deepEqual(
+    (({ dashVideo, dashAudio, dashWidth, dashHeight, videoHeight }) => [dashVideo, dashAudio, dashWidth, dashHeight, videoHeight])(mergeReel(null, reel, 'lookup')),
+    ['https://cdn/d/1080.mp4', 'https://cdn/d/audio.mp4', 1080, 1920, 1280],
+    'the better copy travels with its link',
+  );
+  const foundEarlier = { code: 'Cfff5555555', views: 5, videoUrl: 'https://cdn/720.mp4', videoUrlRank: 3, source: 'lookup', sourceRank: 3 };
+  assert.equal(mergeReel(foundEarlier, reel, 'lookup').dashVideo, 'https://cdn/d/1080.mp4', 'a later look adds the better copy to a reel found before');
+  // A reel uploaded in 720p: nothing better is recorded, so the usual copy is taken.
+  const plain = harvestMedia(FEED).get('Caaa1111111');
+  assert.deepEqual([plain.videoWidth, plain.videoHeight], [720, 1280]);
+  assert.equal(plain.dashVideo, null);
+  assert.equal(bestDash('<Representation width="1080" height="1920" codecs="vp09"><BaseURL>https://cdn/x.mp4?a=1&amp;b=2</BaseURL></Representation>').video, 'https://cdn/x.mp4?a=1&b=2');
+  assert.equal(bestDash(''), null);
 });
 
 test('reads the older GraphQL-style nodes too', () => {

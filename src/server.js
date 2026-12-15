@@ -12,15 +12,19 @@ const { runDownload, DEFAULT_PACING: DOWNLOAD_PACING } = require('./download');
 const { makeSignal, isAbort, parseHashtags } = require('./util');
 const { createDiag } = require('./diag');
 const { domSnapshot } = require('./harvest');
+const { Studio, UserError } = require('./studio/worker');
+const publish = require('./studio/publish');
 
 const ROOT = path.resolve(__dirname, '..');
 const DATA_DIR = process.env.REEL_DATA_DIR || path.join(ROOT, 'data');
 const DOWNLOAD_DIR = process.env.REEL_DOWNLOAD_DIR || path.join(ROOT, 'downloads');
+const OUTPUT_DIR = process.env.REEL_OUTPUT_DIR || path.join(ROOT, 'output');
 const PUBLIC_DIR = path.join(ROOT, 'public');
+const MAX_UPLOAD = { songs: 200 * 1024 * 1024, photos: 30 * 1024 * 1024 };
 const PORT = Number(process.env.PORT) || 4310;
 
 const DEFAULTS = { minViews: 100000, target: 50, maxScrolls: 80, maxReels: 400, maxLookups: 300 };
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.jpg': 'image/jpeg', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac', '.ogg': 'audio/ogg' };
 
 const int = (value, fallback, min = 1) => {
   const n = Number(value);
@@ -75,12 +79,46 @@ function sendFile(req, res, filePath) {
   fs.createReadStream(filePath).pipe(res);
 }
 
-function openInBrowser(url) {
-  const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
+/** Streams a request body to a temporary file, refusing anything over `max` bytes. */
+function receiveFile(req, dir, max) {
+  return new Promise((resolve, reject) => {
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = path.join(dir, `.upload-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    const out = fs.createWriteStream(tmp);
+    let size = 0;
+    let failed = false;
+    const fail = (err) => {
+      if (failed) return;
+      failed = true;
+      out.destroy();
+      fs.rm(tmp, { force: true }, () => reject(err));
+    };
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > max) {
+        fail(new UserError(`The file is larger than ${Math.round(max / 1024 / 1024)} MB.`));
+        req.resume();
+      }
+    });
+    req.on('aborted', () => fail(new Error('Upload interrupted')));
+    req.on('error', fail);
+    out.on('error', fail);
+    req.pipe(out);
+    out.on('finish', () => {
+      if (failed) return;
+      if (!size) return fail(new UserError('The file is empty.'));
+      resolve(tmp);
+    });
+  });
+}
+
+/** Opens a folder, or the page itself, the way this computer does. */
+function openExternally(target) {
+  const [cmd, args] = process.platform === 'darwin' ? ['open', [target]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', target]] : ['xdg-open', [target]];
   exec(cmd, args, () => {});
 }
 
-function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, browser = null, fast = false, reelUrl = null } = {}) {
+function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, outputDir = OUTPUT_DIR, browser = null, fast = false, reelUrl = null, studio: withStudio = true } = {}) {
   fs.mkdirSync(dataDir, { recursive: true });
   const bus = new Bus();
   const store = new Store(path.join(dataDir, 'state.json'), bus);
@@ -96,6 +134,9 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, browser = n
       Object.entries(pacing).map(([key, value]) => [key, Array.isArray(value) ? value.map((v) => Math.max(1, Math.round(v * (fast ? 0.02 : 1)))) : value]),
     );
   const removeCookies = () => fsp.rm(cookiesFile, { force: true }).catch(() => {});
+  const studio = withStudio ? new Studio({ dataDir, downloadDir, outputDir, bus }) : null;
+  // A finished download is new work for the studio.
+  if (studio) bus.on((event) => event.type === 'reel' && event.reel.status === 'downloaded' && studio.wake());
 
   // What the last search saw on the real pages, so a run that found nothing can be understood afterwards.
   const diag = createDiag();
@@ -221,10 +262,109 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, browser = n
     res.end(JSON.stringify(data));
   };
 
+  async function studioRoute(req, res, url) {
+    const parts = url.pathname.split('/').filter(Boolean); // ['api','studio',...] or ['studio','media',kind,...]
+    const m = req.method;
+    if (parts[0] === 'studio') {
+      if (m !== 'GET' && m !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
+      const kind = parts[2];
+      const rel = parts.slice(3).map(decodeURIComponent).join('/');
+      return sendFile(req, res, studio.filePath(kind, kind === 'output' ? rel : path.basename(rel)));
+    }
+    const [, , what, id, action] = parts;
+    const num = Number(id);
+    if (m === 'GET' && what === 'state') return json(res, 200, studio.state());
+    if (m === 'POST' && (what === 'songs' || what === 'photos') && !id) {
+      const name = String(url.searchParams.get('filename') || '');
+      const ext = path.extname(name).toLowerCase();
+      const tmp = await receiveFile(req, path.join(dataDir, 'work'), MAX_UPLOAD[what]);
+      try {
+        const out =
+          what === 'songs'
+            ? await studio.addSong(tmp, { name: url.searchParams.get('name') || name.replace(/\.[^.]+$/, ''), ext, startOffset: url.searchParams.get('start'), volume: url.searchParams.get('volume') })
+            : await studio.addPhoto(tmp, { ext });
+        return json(res, 200, { ok: true, ...out });
+      } finally {
+        fs.rmSync(tmp, { force: true });
+      }
+    }
+    if (what === 'songs' && Number.isInteger(num)) {
+      if (m === 'PATCH') {
+        studio.updateSong(num, await readBody(req));
+        return json(res, 200, { ok: true });
+      }
+      if (m === 'DELETE') {
+        studio.deleteSong(num);
+        return json(res, 200, { ok: true });
+      }
+      if (m === 'POST' && action === 'rerender') {
+        studio.rerenderSong(num);
+        return json(res, 200, { ok: true });
+      }
+    }
+    if (what === 'photos' && Number.isInteger(num) && m === 'DELETE') {
+      studio.deletePhoto(num);
+      return json(res, 200, { ok: true });
+    }
+    if (what === 'reels' && id === 'queue' && m === 'POST') {
+      const { ids } = await readBody(req);
+      if (!Array.isArray(ids)) return json(res, 400, { error: 'Send the reels to put into the pipeline.' });
+      return json(res, 200, { ok: true, queued: studio.queueReels(ids) });
+    }
+    if (what === 'reels' && id && m === 'POST') {
+      const reelId = decodeURIComponent(id);
+      if (action === 'voice') {
+        studio.setVoiceMode(reelId, (await readBody(req)).mode);
+        return json(res, 200, { ok: true });
+      }
+      if (action === 'retry') {
+        studio.retryReel(reelId);
+        return json(res, 200, { ok: true });
+      }
+    }
+    if (what === 'renders' && Number.isInteger(num) && m === 'POST' && action === 'retry') {
+      studio.retryRender(num);
+      return json(res, 200, { ok: true });
+    }
+    if (what === 'rescan' && m === 'POST') {
+      studio.wake();
+      return json(res, 200, { ok: true });
+    }
+    return json(res, 404, { error: 'Not found' });
+  }
+
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const route = `${req.method} ${url.pathname}`;
+    // Only this machine's own pages may change anything: blocks other websites and DNS rebinding.
+    const port = server.address() && server.address().port;
+    const okHost = (h) => h === `localhost:${port}` || h === `127.0.0.1:${port}`;
+    if (!okHost(req.headers.host || '')) return json(res, 403, { error: 'Forbidden host' });
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const origin = req.headers.origin;
+      if (origin && !okHost(origin.replace(/^https?:\/\//, ''))) return json(res, 403, { error: 'Forbidden origin' });
+    }
     try {
+      if (url.pathname.startsWith('/api/publish/')) {
+        // Posting through Instagram's API. A test bench: accounts, sounds, one post at a time.
+        if (!studio) return json(res, 404, { error: 'The studio is off' });
+        const [/* api */, /* publish */, what, id] = url.pathname.split('/').filter(Boolean);
+        if (what === 'state' && req.method === 'GET') return json(res, 200, publish.publishState(studio));
+        if (what === 'accounts' && req.method === 'POST') return json(res, 200, { ok: true, accounts: await publish.addAccount(studio.db, (await readBody(req)).token) });
+        if (what === 'accounts' && id && req.method === 'DELETE') {
+          publish.removeAccount(studio.db, id);
+          return json(res, 200, { ok: true });
+        }
+        if (what === 'audio' && req.method === 'GET') {
+          return json(res, 200, { audio: await publish.searchAudio(studio.db, { accountId: url.searchParams.get('account'), query: url.searchParams.get('q') }) });
+        }
+        if (what === 'reel' && req.method === 'POST') return json(res, 200, { ok: true, ...(await publish.postReel(studio, await readBody(req))) });
+        return json(res, 404, { error: 'Not found' });
+      }
+      if (url.pathname.startsWith('/api/studio/') || url.pathname.startsWith('/studio/media/')) {
+        if (!studio) return json(res, 404, { error: 'The studio is off' });
+        return await studioRoute(req, res, url);
+      }
       if (route === 'GET /api/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
         res.write('retry: 2000\n\n');
@@ -243,6 +383,7 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, browser = n
           download: download.running,
           reels: store.list(),
           defaults: DEFAULTS,
+          folders: { downloads: downloadDir, output: outputDir },
           lastStatus,
         });
       }
@@ -274,6 +415,13 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, browser = n
         store.clearFound();
         return json(res, 200, { ok: true });
       }
+      if (req.method === 'POST' && (route === 'POST /api/open/downloads' || route === 'POST /api/open/output')) {
+        // Shows where the reels, or the finished videos, are kept on this computer.
+        const folder = route.endsWith('/output') ? outputDir : downloadDir;
+        if (!fs.existsSync(folder)) return json(res, 404, { error: 'That folder does not exist yet.' });
+        openExternally(folder);
+        return json(res, 200, { ok: true });
+      }
       if (req.method === 'GET' && url.pathname.startsWith('/files/')) {
         const name = path.basename(decodeURIComponent(url.pathname.slice('/files/'.length)));
         return name ? sendFile(req, res, path.join(downloadDir, name)) : json(res, 400, { error: 'Bad file name' });
@@ -285,7 +433,7 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, browser = n
       }
       json(res, 404, { error: 'Not found' });
     } catch (err) {
-      const status = err instanceof NotInstalledError ? 400 : 500;
+      const status = err instanceof NotInstalledError || err instanceof UserError ? 400 : err.message === 'Bad path' ? 403 : 500;
       json(res, status, { error: err.message });
     }
   });
@@ -294,12 +442,16 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, browser = n
     server,
     bus,
     store,
+    studio,
     instagram: ig,
     isBusy: () => search.running || download.running,
     listen(port = PORT) {
       return new Promise((resolve, reject) => {
         server.once('error', reject);
-        server.listen(port, '127.0.0.1', () => resolve(server.address().port));
+        server.listen(port, '127.0.0.1', () => {
+          if (studio) studio.start();
+          resolve(server.address().port);
+        });
       });
     },
     async close() {
@@ -307,6 +459,7 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, browser = n
       search.control?.abort();
       download.control?.abort();
       store.dispose();
+      if (studio) await studio.close();
       await removeCookies();
       await ig.close();
       await new Promise((resolve) => server.close(resolve));
@@ -327,8 +480,8 @@ async function main() {
     }
   }
   const url = `http://localhost:${port}`;
-  console.log(`\n  Reel downloader is running: ${url}\n  Videos are saved to ${DOWNLOAD_DIR}\n  Press Ctrl+C to quit.\n`);
-  if (!process.env.REEL_NO_OPEN) openInBrowser(url);
+  console.log(`\n  Reel Studio is running: ${url}\n  Downloaded reels go to ${DOWNLOAD_DIR}\n  Finished videos go to ${OUTPUT_DIR}\n  Press Ctrl+C to quit.\n`);
+  if (!process.env.REEL_NO_OPEN) openExternally(url);
   let stopping = false;
   const stop = async () => {
     if (stopping) return;

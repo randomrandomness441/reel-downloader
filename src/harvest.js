@@ -93,31 +93,73 @@ function looksLikeMedia(o) {
   return ['media_type', 'is_video', 'video_versions', 'video_url', 'image_versions2', 'display_url', '__typename'].some((k) => k in o);
 }
 
-/** Highest-resolution URL from a list of {url, width, height} variants. */
-function bestVariant(list) {
+/** The largest entry of a list of {url, width, height}: {url, width, height}, or null. */
+function bestVersion(list) {
   let best = null;
-  let bestArea = -1;
   for (const v of Array.isArray(list) ? list : []) {
     const url = link(v && v.url) || link(v && v.src);
     if (!url) continue;
-    const area = (num(v.width) || 0) * (num(v.height) || 0);
-    if (area > bestArea) {
-      best = url;
-      bestArea = area;
-    }
+    const width = num(v.width) || 0;
+    const height = num(v.height) || 0;
+    if (!best || width * height > best.width * best.height) best = { url, width, height };
   }
   return best;
+}
+
+const bestVariant = (list) => (bestVersion(list) || {}).url || null;
+
+/**
+ * The best copy a post's DASH manifest offers. It can be larger than the copy `video_versions`
+ * lists: a reel uploaded in 1080p is listed at 720p but kept in 1080p here, with its sound
+ * as a file of its own. Returns {video, audio, width, height}, or null.
+ */
+function bestDash(manifest) {
+  const xml = str(manifest);
+  if (!xml) return null;
+  let best = null;
+  let audio = null;
+  for (const block of xml.split('<Representation').slice(1)) {
+    const end = block.indexOf('</Representation>');
+    const element = end < 0 ? block : block.slice(0, end);
+    const attr = (name) => {
+      const m = new RegExp(`\\b${name}="([^"]*)"`).exec(element);
+      return m ? m[1] : null;
+    };
+    const url = link((/<BaseURL>([^<]+)<\/BaseURL>/.exec(element) || [])[1]);
+    if (!url) continue;
+    const target = url.replace(/&amp;/g, '&');
+    const bandwidth = num(attr('bandwidth')) || 0;
+    if (attr('mimeType') === 'audio/mp4' || /^mp4a/.test(attr('codecs') || '')) {
+      if (!audio || bandwidth > audio.bandwidth) audio = { url: target, bandwidth };
+      continue;
+    }
+    const width = num(attr('width')) || 0;
+    const height = num(attr('height')) || 0;
+    // Of two copies of one size, the one with more bits in it.
+    if (!best || width * height > best.width * best.height || (width * height === best.width * best.height && bandwidth > best.bandwidth)) {
+      best = { url: target, width, height, bandwidth };
+    }
+  }
+  return best ? { video: best.url, audio: audio ? audio.url : null, width: best.width, height: best.height } : null;
 }
 
 function extractMedia(o) {
   const code = firstStr(o, ['code', 'shortcode']) || pkToCode(o.pk);
   if (!code || !isVideoItem(o)) return null;
   const caption = typeof o.caption === 'string' ? o.caption : firstStr(o.caption, ['text']);
+  const version = bestVersion(o.video_versions) || (link(o.video_url) ? { url: link(o.video_url), width: 0, height: 0 } : null) || bestVersion(o.video_resources);
+  const dash = bestDash(o.video_dash_manifest);
   return {
     code,
     pk: o.pk != null ? String(o.pk) : null,
     views: firstNum(o, ['view_count', 'play_count', 'video_view_count', 'video_play_count']),
-    videoUrl: bestVariant(o.video_versions) || link(o.video_url) || bestVariant(o.video_resources),
+    videoUrl: version ? version.url : null,
+    videoWidth: version ? version.width : null,
+    videoHeight: version ? version.height : null,
+    dashVideo: dash ? dash.video : null,
+    dashAudio: dash ? dash.audio : null,
+    dashWidth: dash ? dash.width : null,
+    dashHeight: dash ? dash.height : null,
     thumbnail: bestVariant(o.image_versions2 && o.image_versions2.candidates) || link(o.display_url) || link(o.thumbnail_src) || link(o.display_src),
     caption: caption ? caption.slice(0, 500) : null,
     username: firstStr(o.user, ['username']) || firstStr(o.owner, ['username']),
@@ -160,6 +202,15 @@ function mergeReel(target, item, source) {
   if (item.videoUrl && (!base.videoUrl || rank > (base.videoUrlRank ?? 0))) {
     out.videoUrl = item.videoUrl;
     out.videoUrlRank = rank;
+    // The size and the better copy belong to that link.
+    for (const key of ['videoWidth', 'videoHeight', 'dashVideo', 'dashAudio', 'dashWidth', 'dashHeight']) {
+      if (item[key] != null) out[key] = item[key];
+      else delete out[key];
+    }
+  }
+  // A later look at the same source can still add the size and the better copy.
+  for (const key of ['videoWidth', 'videoHeight', 'dashVideo', 'dashAudio', 'dashWidth', 'dashHeight']) {
+    if (item[key] != null && out[key] == null) out[key] = item[key];
   }
   out.source = rank >= (base.sourceRank ?? 0) ? source : base.source;
   out.sourceRank = Math.max(rank, base.sourceRank ?? 0);
@@ -278,4 +329,4 @@ function domSnapshot() {
   };
 }
 
-module.exports = { SOURCE_RANK, pkToCode, codeToPk, extractMedia, harvestMedia, mergeReel, domScan, domSnapshot, embeddedMedia };
+module.exports = { SOURCE_RANK, pkToCode, codeToPk, bestDash, bestVersion, extractMedia, harvestMedia, mergeReel, domScan, domSnapshot, embeddedMedia };

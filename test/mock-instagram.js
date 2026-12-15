@@ -14,7 +14,8 @@
  *
  * Every tenth post is a photo. Shortcodes ending in 3 carry an expired video
  * link (the yt-dlp fallback has to step in); ending in 7, the details request
- * is refused (the post page has to be opened instead).
+ * is refused (the post page has to be opened instead); ending in 5, the reel
+ * was uploaded in 1080p and only its DASH manifest knows the better copy.
  */
 
 const http = require('node:http');
@@ -45,7 +46,7 @@ function reelsFor(tag) {
   return out;
 }
 
-function startMock({ sample }) {
+function startMock({ sample, best, sound }) {
   const registry = new Map();
   const tags = new Map();
   const reels = (tag) => {
@@ -58,6 +59,18 @@ function startMock({ sample }) {
 
   const videoLink = (reel, base) => `${base}/${reel.code.endsWith('3') ? 'expired' : 'cdn'}/${reel.code}.mp4`;
 
+  // Shortcodes ending in 5 were uploaded in 1080p: their best copy is in the DASH manifest,
+  // with the sound as a file of its own. Ending in 9, the manifest holds nothing better.
+  const dashManifest = (reel, base) => {
+    const copy = (id, w, h, kbps, label) =>
+      `<Representation id="${reel.pk}${id}" bandwidth="${kbps * 1000}" codecs="vp09.00.40.08.00.01.01.01.00" mimeType="video/mp4" width="${w}" height="${h}" FBQualityLabel="${label}"><BaseURL>${base}/dash/${reel.code}/${w}.mp4?_nc_cat=1&amp;oe=1</BaseURL><SegmentBase indexRange="0-900"/></Representation>`;
+    const sound = `<Representation id="${reel.pk}a" bandwidth="64000" codecs="mp4a.40.5" mimeType="audio/mp4" audioSamplingRate="44100"><BaseURL>${base}/dash/${reel.code}/audio.mp4</BaseURL></Representation>`;
+    const copies = reel.code.endsWith('5') ? `${copy('v', 720, 1280, 1400, '720p')}${copy('h', 1080, 1920, 2800, '1080p')}` : copy('v', 720, 1280, 1400, '720p');
+    return reel.code.endsWith('5') || reel.code.endsWith('9')
+      ? `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-ondemand:2011" type="static"><Period><AdaptationSet contentType="video">${copies}</AdaptationSet><AdaptationSet contentType="audio">${sound}</AdaptationSet></Period></MPD>`
+      : null;
+  };
+
   /** Shaped like the real details response. */
   const infoItem = (reel, base) => ({
     pk: reel.pk,
@@ -69,7 +82,8 @@ function startMock({ sample }) {
     comment_count: 11,
     video_duration: 12.5,
     taken_at: 1700000000,
-    video_versions: [{ url: videoLink(reel, base), width: 720, height: 1280 }],
+    video_versions: [{ url: videoLink(reel, base), width: 720, height: 1280 }, { url: videoLink(reel, base), width: 720, height: 1280 }, { url: videoLink(reel, base), width: 720, height: 1280 }],
+    video_dash_manifest: dashManifest(reel, base),
     image_versions2: { candidates: [{ url: `${base}/thumb/${reel.code}.jpg`, width: 320, height: 400 }] },
     caption: { text: reel.caption },
     user: { username: reel.username, pk: String(reel.i + 1000) },
@@ -191,6 +205,18 @@ function startMock({ sample }) {
     if (url.pathname.startsWith('/thumb/')) {
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': PNG.length });
       return res.end(PNG);
+    }
+
+    // The two files of a reel's best copy: the picture (VP9, as on the real site) and the sound.
+    if ((m = url.pathname.match(/^\/dash\/([^/]+)\/(1080|720)\.mp4$/)) && [...registry.values()].some((r) => r.code === m[1])) {
+      const { size } = fs.statSync(best);
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': size });
+      return fs.createReadStream(best).pipe(res);
+    }
+    if ((m = url.pathname.match(/^\/dash\/([^/]+)\/audio\.mp4$/)) && [...registry.values()].some((r) => r.code === m[1])) {
+      const { size } = fs.statSync(sound);
+      res.writeHead(200, { 'Content-Type': 'audio/mp4', 'Content-Length': size });
+      return fs.createReadStream(sound).pipe(res);
     }
 
     if (url.pathname.startsWith('/expired/')) {
