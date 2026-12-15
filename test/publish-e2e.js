@@ -1,98 +1,29 @@
 'use strict';
 
 /**
- * Drives the Publish tab of the real page in headless Chrome, against a stand-in for
- * Instagram's API: the tokens that connect, the sound search, one reel posted with a sound
- * attached and one with the sound kept in the video, and the guard against posting twice.
- * Behind it a short seed clip is rendered, with the voice separated plainly, so no Demucs is
- * needed and the whole run takes under a minute.
+ * Drives the Post tab of the real page in headless Chrome with the composer faked
+ * (REEL_POSTER=fake, so no Chrome window opens and nothing reaches Instagram):
+ * adding an account through the page, the round-robin post of a finished video, the
+ * guard against posting it twice, and a second account taking the next turn.
+ * Behind it a short seed clip is rendered, with the voice separated plainly, so no
+ * Demucs is needed and the whole run takes under a minute.
  * Usage: node --no-warnings=ExperimentalWarning test/publish-e2e.js
  */
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const media = require('../src/studio/media');
 
+process.env.REEL_POSTER = 'fake';
+process.env.POST_COOLDOWN_MS = '10';
+
 const ROOT = path.resolve(__dirname, '..');
 const TMP = path.join(ROOT, 'test', 'tmp');
 
-const FB_OK = 'facebook-token-that-is-long-enough';
-const IG_OK = 'instagram-token-that-is-long-enough';
-
-/** The stand-in. It remembers what it was asked, so the requests can be checked. */
-function startStandIn() {
-  const seen = { containers: [], uploads: [], polls: 0 };
-  const refuse = (res, message, code) => {
-    res.writeHead(400, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: { message, code, error_subcode: 33, fbtrace_id: 'X' } }));
-  };
-  const ok = (res, data) => {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(data));
-  };
-  const server = http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://stand-in');
-    const [, host, route] = url.pathname.split('/');
-    const token = url.searchParams.get('access_token');
-    if (url.pathname.endsWith('/me/accounts')) {
-      const pages = token === FB_OK ? [
-        { id: 'p1', name: 'Main Page', access_token: 'PAGE_TOK', instagram_business_account: { id: 'ig1', username: 'artist' } },
-        { id: 'p2', name: 'Bare Page', access_token: 'PAGE2', instagram_business_account: null },
-      ] : [{ id: 'p9', name: 'Bare', access_token: 'PAGE9', instagram_business_account: null }];
-      return ok(res, { data: pages });
-    }
-    if (route === 'me') {
-      if (host === 'facebook') return token === FB_OK ? ok(res, { id: 'fbu', name: 'Me' }) : refuse(res, 'Invalid OAuth access token.', 190);
-      return token === IG_OK ? ok(res, { user_id: 'ig9', username: 'solo' }) : refuse(res, 'Invalid token', 190);
-    }
-    if (route === 'ig_audio') {
-      if (token !== 'PAGE_TOK' || url.searchParams.get('user_id') !== 'ig1') return refuse(res, 'Not allowed', 10);
-      return ok(res, { audio: url.searchParams.get('search_query') === 'Rihaayi' ? [{ audio_id: 9001, title: 'Rihaayi', display_artist: 'Someone', audio_type: 'music', duration_in_ms: 185000 }] : [] });
-    }
-    if (req.method === 'POST' && /\/(ig1|ig9)\/media$/.test(url.pathname)) {
-      let body = '';
-      req.on('data', (d) => (body += d));
-      return req.on('end', () => {
-        const form = Object.fromEntries(new URLSearchParams(body));
-        seen.containers.push({ token, igUser: url.pathname.split('/')[2], form });
-        if (form.upload_type !== 'resumable' || form.media_type !== 'REELS') return refuse(res, 'Unsupported media', 100);
-        ok(res, { id: 'c1', uri: `http://127.0.0.1:${server.address().port}/${host}-upload/c1` });
-      });
-    }
-    if (/-upload\/c1$/.test(url.pathname)) {
-      let size = 0;
-      req.on('data', (d) => (size += d.length));
-      return req.on('end', () => {
-        seen.uploads.push({ token: req.headers.authorization, offset: req.headers.offset, fileSize: req.headers.file_size, size });
-        ok(res, { success: true });
-      });
-    }
-    if (url.pathname.endsWith('/c1')) {
-      seen.polls += 1;
-      return ok(res, { status_code: seen.polls % 2 ? 'IN_PROGRESS' : 'FINISHED' });
-    }
-    if (url.pathname.endsWith('/media_publish')) {
-      const igUser = url.pathname.split('/')[2];
-      return ok(res, { id: `m-${igUser}` });
-    }
-    if (/\/m-(ig1|ig9)$/.test(url.pathname)) return ok(res, { permalink: `https://www.instagram.com/reel/${url.pathname.split('/')[2]}/` });
-    refuse(res, `Unknown route ${req.method} ${url.pathname}`, 1);
-  });
-  return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve({ server, seen, base: `http://127.0.0.1:${server.address().port}` }));
-  });
-}
-
 async function main() {
-  // The posting code reads these when it loads, so they are set before it is required.
-  const standIn = await startStandIn();
-  process.env.PUBLISH_FB_HOST = `${standIn.base}/facebook`;
-  process.env.PUBLISH_IG_HOST = `${standIn.base}/instagram`;
-  process.env.PUBLISH_POLL_MS = '10';
   const { createApp } = require('../src/server');
 
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-e2e-'));
@@ -150,103 +81,78 @@ async function main() {
     const page = await ui.newPage({ viewport: { width: 1280, height: 900 } });
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
-    /** A toast sits over the bottom of the page until it hides itself. */
-    const toastGone = () => page.waitForFunction(() => document.getElementById('toast').hidden, null, { timeout: 10000 });
     await page.goto(base);
-    await page.waitForFunction(() => document.querySelectorAll('#post-video option').length >= 2, null, { timeout: 10000 });
+    await page.waitForFunction(() => document.getElementById('n-finished').textContent === '1', null, { timeout: 15000 });
 
-    step('the Publish tab opens on an empty bench');
+    step('the Post tab opens with no account yet');
     await page.click('#tabs button[data-tab="publish"]');
-    await page.waitForFunction(() => document.getElementById('accounts').textContent.includes('No account connected yet.'), null, { timeout: 5000 });
-    assert.equal(await page.locator('#sec-publish').isVisible(), true, 'the Publish pane is in front');
+    await page.waitForFunction(() => document.getElementById('accounts').textContent.includes('No account yet.'), null, { timeout: 5000 });
+    assert.equal(await page.locator('#sec-publish').isVisible(), true, 'the Post pane is in front');
+    assert.equal(await page.locator('#post-batch').isDisabled(), true, 'the button waits for an account and a video');
 
-    step('a Facebook token connects @artist');
-    await page.fill('#token', FB_OK);
-    await page.click('#connect');
-    await page.waitForFunction(() => document.getElementById('accounts').textContent.includes('@artist'), null, { timeout: 10000 });
+    step('Add an account signs @fake_user in through the fake window');
+    await page.click('#add-account');
+    await page.waitForFunction(() => document.getElementById('accounts').textContent.includes('@fake_user'), null, { timeout: 10000 });
+    await page.waitForFunction(() => document.getElementById('adding-note').textContent.includes('Added'), null, { timeout: 10000 });
 
-    step('the sound search lists Rihaayi');
-    await page.selectOption('#audio-account', 'ig1');
-    await page.fill('#audio-query', 'Rihaayi');
-    await page.click('#audio-search');
-    await page.waitForFunction(() => document.getElementById('audio-results').textContent.includes('Rihaayi'), null, { timeout: 10000 });
+    step('the finished video is listed and can be ticked');
+    await page.waitForFunction(() => document.querySelectorAll('#post-list input[data-render]').length === 1, null, { timeout: 10000 });
+    await page.click('#tick-videos');
+    await page.waitForFunction(() => !document.getElementById('post-batch').disabled, null, { timeout: 5000 });
+    assert.match(await page.locator('#post-batch').textContent(), /Post 1 video to 1 account/);
 
-    step('a test post with a sound attached');
-    await page.selectOption('#post-account', 'ig1');
-    await page.selectOption('#post-video', { index: 1 });
-    assert.match(await page.locator('#post-video option:checked').textContent(), /clip_4s/, 'the finished video stays chosen after the page repaints (the render id arrives as a number, so fillSelect drops it)');
-    await page.check('input[name="sound"][value="attach"]');
-    await page.selectOption('#post-audio', '9001');
-    await page.selectOption('#video-volume', '1');
-    await page.fill('#audio-name', 'Artist – Rihaayi');
-    await toastGone();
-    await page.click('#post');
-    await page.waitForFunction(() => document.getElementById('post').textContent === 'Post it publicly?', null, { timeout: 5000 });
-    await page.click('#post');
-    await page.waitForFunction(() => document.getElementById('post-result').textContent.includes('View the reel'), null, { timeout: 30000 });
-    await page.waitForFunction(() => document.querySelectorAll('#post-history a').length === 1, null, { timeout: 10000 });
+    step('the post goes out on the second click');
+    await page.click('#post-batch');
+    assert.equal(await page.locator('#post-batch').textContent(), 'Post these publicly?', 'the first click only asks');
+    await page.click('#post-batch');
+    await page.waitForFunction(() => document.querySelectorAll('#post-history a').length === 1, null, { timeout: 15000 });
+    const link = await page.locator('#post-history a').first().textContent();
+    assert.ok(link.startsWith('Posted'), 'the history says Posted');
+    const rows = app.studio.db.prepare('SELECT p.media_code, p.permalink, p.error, a.username FROM posts p JOIN accounts a ON a.id = p.account_id').all();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].username, 'fake_user');
+    assert.match(rows[0].media_code, /^FAKE\d+$/, 'the fake composer answered with a code');
+    assert.equal(rows[0].error, null);
+
+    step('the posted video is disabled in the list and cannot be posted again');
+    await page.waitForFunction(() => document.querySelector('#post-list input[data-render]').disabled, null, { timeout: 10000 });
+    assert.match(await page.locator('#post-list span.name small').first().textContent(), /posted to every account/);
+    assert.equal(await page.locator('#post-batch').isDisabled(), true, 'nothing tickable, nothing to post');
+
+    step('a second account is added by hand, and the same video turns to it');
+    app.studio.db.prepare('INSERT INTO accounts (username, profile_dir, created_at) VALUES (?,?,?)').run('second_user', 'accounts/second_user', Date.now());
+    await page.click('#tabs button[data-tab="publish"]'); // refills the page
+    await page.waitForFunction(() => document.getElementById('accounts').textContent.includes('@second_user'), null, { timeout: 5000 });
+    await page.waitForFunction(() => !document.querySelector('#post-list input[data-render]').disabled, null, { timeout: 5000 });
+    assert.match(await page.locator('#post-list span.name small').first().textContent(), /posted to 1 account/);
+    await page.click('#tick-videos');
+    await page.waitForFunction(() => !document.getElementById('post-batch').disabled, null, { timeout: 5000 });
+    await page.fill('#batch-caption', 'Rihaayi 🎶 #reels #explore');
+    await page.click('#post-batch');
+    assert.equal(await page.locator('#post-batch').textContent(), 'Post these publicly?', 'the first click only asks');
+    await page.click('#post-batch');
+    await page.waitForFunction(() => document.querySelectorAll('#post-history a').length === 2, null, { timeout: 15000 });
+    const rows2 = app.studio.db.prepare('SELECT p.media_code, a.username FROM posts p JOIN accounts a ON a.id = p.account_id ORDER BY p.id').all();
+    assert.deepEqual(
+      rows2.map((r) => r.username),
+      ['fake_user', 'second_user'],
+      'the same video went to the account that had not had it yet',
+    );
+
+    step('the accounts list can lose an account');
+    await page.locator('#accounts > div', { hasText: '@second_user' }).locator('button').click();
+    await page.waitForFunction(() => !document.getElementById('accounts').textContent.includes('@second_user'), null, { timeout: 5000 });
+
     fs.mkdirSync(TMP, { recursive: true });
-    await page.screenshot({ path: path.join(TMP, 'publish-tab.png'), fullPage: true });
-
-    step('the same video does not go to the same account twice');
-    await page.selectOption('#post-account', 'ig1');
-    await page.selectOption('#post-video', { index: 1 });
-    await page.check('input[name="sound"][value="video"]');
-    await toastGone();
-    await page.click('#post');
-    await page.waitForFunction(() => document.getElementById('post').textContent === 'Post it publicly?', null, { timeout: 5000 });
-    await page.click('#post');
-    await page
-      .waitForFunction(() => document.getElementById('post-result').textContent.includes('already been posted'), null, { timeout: 30000 })
-      .catch(async (err) => {
-        console.error('PAGE AT FAILURE:', JSON.stringify(await page.evaluate(() => ({ result: document.getElementById('post-result').textContent, toast: document.getElementById('toast').textContent, video: document.getElementById('post-video').value, account: document.getElementById('post-account').value }))));
-        throw err;
-      });
-
-    step('an Instagram token connects @solo as well');
-    await page.fill('#token', IG_OK);
-    await page.click('#connect');
-    await page.waitForFunction(() => document.getElementById('accounts').textContent.includes('@solo'), null, { timeout: 10000 });
-
-    step('@solo posts the same video with the sound kept in it');
-    await page.selectOption('#post-account', 'ig9');
-    await page.selectOption('#post-video', { index: 1 });
-    await page.check('input[name="sound"][value="video"]');
-    // The sound name from the first post does not belong to this one.
-    await page.fill('#audio-name', '');
-    await toastGone();
-    await page.click('#post');
-    await page.waitForFunction(() => document.getElementById('post').textContent === 'Post it publicly?', null, { timeout: 5000 });
-    await page.click('#post');
-    await page.waitForFunction(() => document.querySelector('#post-result a'), null, { timeout: 30000 });
-
-    step('the history shows both posts');
-    await page.waitForFunction(() => document.querySelectorAll('#post-history a').length === 2, null, { timeout: 10000 });
-    const history = await page.evaluate(() => [...document.querySelectorAll('#post-history a')].map((a) => a.textContent));
-    assert.ok(history.every((t) => t.startsWith('Posted')), 'both links say Posted');
-
-    step('what the stand-in received');
-    const withAudio = standIn.seen.containers.filter((c) => 'audio_configuration' in c.form);
-    assert.equal(withAudio.length, 1, 'exactly one container creation carried an audio_configuration');
-    assert.deepEqual(JSON.parse(withAudio[0].form.audio_configuration), { audio_id: '9001', audio_volume: 100, video_volume: 1 });
-    assert.equal(withAudio[0].form.audio_name, 'Artist – Rihaayi');
-    assert.equal(withAudio[0].igUser, 'ig1');
-    assert.equal(withAudio[0].token, 'PAGE_TOK', 'the Page token posts, not the login token');
-    const plain = standIn.seen.containers.filter((c) => !('audio_configuration' in c.form));
-    assert.equal(plain.length, 1, 'the other post made one container of its own');
-    assert.equal('audio_name' in plain[0].form, false, 'a reel that keeps its sound carries no audio_name');
-    assert.equal(plain[0].igUser, 'ig9');
-    assert.equal(standIn.seen.uploads.length, 2, 'two videos were uploaded');
-    assert.ok(standIn.seen.uploads.every((u) => u.offset === '0'), 'every upload started at offset 0');
+    await page.screenshot({ path: path.join(TMP, 'post-tab.png'), fullPage: true });
 
     assert.deepEqual(errors, [], 'no errors in the page');
-    console.log(`\nscreenshot: ${path.join(TMP, 'publish-tab.png')}`);
+    console.log(`\nscreenshot: ${path.join(TMP, 'post-tab.png')}`);
     console.log('\nPUBLISH E2E PASSED');
   } finally {
     await ui?.close().catch(() => {});
     media.separateVoice = realSeparate;
     if (app) await app.close();
-    standIn.server.close();
     fs.rmSync(work, { recursive: true, force: true });
   }
 }

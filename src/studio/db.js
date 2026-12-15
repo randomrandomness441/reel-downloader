@@ -113,6 +113,33 @@ const MIGRATIONS = [
   -- A finished video goes to each account once; failed attempts may be repeated.
   CREATE UNIQUE INDEX posts_once ON posts(render_id, account_id) WHERE ig_media_id IS NOT NULL;
   `,
+  `
+  -- The token bench is out. An account is now a Chrome profile whose login was done once by
+  -- hand; posting goes through Instagram's web composer. Nothing was ever posted through the
+  -- API, so the old rows can go.
+  DROP TABLE posts;
+  DROP TABLE accounts;
+
+  CREATE TABLE accounts (
+    id          INTEGER PRIMARY KEY,
+    username    TEXT NOT NULL UNIQUE,
+    profile_dir TEXT NOT NULL, -- relative to the data dir, e.g. accounts/login-1731...
+    created_at  INTEGER NOT NULL
+  );
+
+  CREATE TABLE posts (
+    id         INTEGER PRIMARY KEY,
+    render_id  INTEGER NOT NULL REFERENCES renders(id) ON DELETE CASCADE,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    media_code TEXT, -- the code in instagram.com/reel/<code>/
+    permalink  TEXT,
+    error      TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX posts_render ON posts(render_id);
+  -- A finished video goes to each account once; failed attempts may be repeated.
+  CREATE UNIQUE INDEX posts_once ON posts(render_id, account_id) WHERE media_code IS NOT NULL;
+  `,
 ];
 
 function openDb(file) {

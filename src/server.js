@@ -346,19 +346,26 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, outputDir =
     }
     try {
       if (url.pathname.startsWith('/api/publish/')) {
-        // Posting through Instagram's API. A test bench: accounts, sounds, one post at a time.
+        // Posting finished reels to Instagram accounts through the web composer.
         if (!studio) return json(res, 404, { error: 'The studio is off' });
         const [/* api */, /* publish */, what, id] = url.pathname.split('/').filter(Boolean);
         if (what === 'state' && req.method === 'GET') return json(res, 200, publish.publishState(studio));
-        if (what === 'accounts' && req.method === 'POST') return json(res, 200, { ok: true, accounts: await publish.addAccount(studio.db, (await readBody(req)).token) });
+        if (what === 'accounts' && req.method === 'POST' && !id) {
+          const opened = publish.addAccount(studio);
+          return json(res, 200, { ok: true, adding: opened });
+        }
+        if (what === 'accounts' && id === 'cancel' && req.method === 'POST') {
+          await publish.cancelAddAccount();
+          return json(res, 200, { ok: true });
+        }
         if (what === 'accounts' && id && req.method === 'DELETE') {
           publish.removeAccount(studio.db, id);
           return json(res, 200, { ok: true });
         }
-        if (what === 'audio' && req.method === 'GET') {
-          return json(res, 200, { audio: await publish.searchAudio(studio.db, { accountId: url.searchParams.get('account'), query: url.searchParams.get('q') }) });
+        if (what === 'round-robin' && req.method === 'POST') {
+          const plan = publish.postBatch(studio, await readBody(req));
+          return json(res, 200, { ok: true, queued: plan.queued, skipped: plan.skipped });
         }
-        if (what === 'reel' && req.method === 'POST') return json(res, 200, { ok: true, ...(await publish.postReel(studio, await readBody(req))) });
         return json(res, 404, { error: 'Not found' });
       }
       if (url.pathname.startsWith('/api/studio/') || url.pathname.startsWith('/studio/media/')) {
@@ -460,6 +467,7 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, outputDir =
       download.control?.abort();
       store.dispose();
       if (studio) await studio.close();
+      await publish.close();
       await removeCookies();
       await ig.close();
       await new Promise((resolve) => server.close(resolve));

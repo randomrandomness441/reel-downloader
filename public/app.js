@@ -369,85 +369,112 @@ document.querySelector('main').addEventListener(
   }),
 );
 
-/* ---------- publishing: a test bench for Instagram's API ---------- */
+/* ---------- posting finished reels to the accounts ---------- */
 
-const pb = { accounts: [], videos: [], posts: [], audio: [] };
+const pb = { accounts: [], videos: [], posts: [], adding: null, note: null, posting: null, selected: new Set() };
+let publishTimer = null;
 
 async function refreshPublish() {
-  pb.audio = []; // a search belongs to the account it was made with
   try {
-    if (st.on) Object.assign(pb, await api('GET', '/api/publish/state'));
+    const s = st.on ? await api('GET', '/api/publish/state') : {};
+    pb.accounts = s.accounts || [];
+    pb.videos = s.videos || [];
+    pb.posts = s.posts || [];
+    pb.adding = s.adding || null;
+    pb.note = s.note || null;
+    pb.posting = s.posting || null;
   } catch {
     pb.accounts = [];
     pb.videos = [];
     pb.posts = [];
+    pb.adding = null;
+    pb.posting = null;
   }
+  // While a sign-in window waits or a batch goes out, keep an eye on it.
+  clearTimeout(publishTimer);
+  if (pb.adding || pb.posting) publishTimer = setTimeout(refreshPublish, 3000);
   paintPublish();
 }
 
-/** Refills a drop-down, keeping what was chosen as long as it is still there. */
-function fillSelect(select, items, placeholder) {
-  const keep = select.value;
-  select.innerHTML = `<option value="">${placeholder}</option>` + items.map(([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`).join('');
-  // A drop-down only knows strings, while ids may arrive as numbers.
-  select.value = items.some(([value]) => String(value) === keep) ? keep : '';
-}
-
 function paintPublish() {
-  const accounts = pb.accounts.map((a) => [a.id, `@${a.username}`]);
-  fillSelect($('audio-account'), accounts, 'Account');
-  fillSelect($('post-account'), accounts, 'Account');
-  fillSelect($('post-video'), pb.videos.map((v) => [v.id, `${v.reel_id} · ${v.song_name}`]), 'Finished video');
-  fillSelect($('post-audio'), pb.audio.map((a) => [a.id, `${a.title || 'Untitled'} — ${a.artist || 'unknown artist'}`]), 'Sound to attach');
+  // A video can keep going out while some account has not had it yet.
+  const tickable = pb.videos.filter((v) => v.posted < pb.accounts.length).map((v) => v.id);
+  const onOffer = new Set(tickable);
+  for (const id of [...pb.selected]) if (!onOffer.has(id)) pb.selected.delete(id);
+
   $('accounts').innerHTML =
     pb.accounts
       .map(
         (a) =>
-          `<div><span class="name">@${esc(a.username)}<small>${
-            a.kind === 'facebook' ? 'Through a linked Facebook Page: can search for and attach sounds' : 'Instagram login: can post, but cannot attach sounds'
-          }</small></span><button class="quiet" data-remove-account="${esc(a.id)}">Remove</button></div>`,
+          `<div><span class="name">@${esc(a.username)}<small>Signs in through its own Chrome window</small></span><button class="quiet" data-remove-account="${esc(a.id)}">Remove</button></div>`,
       )
-      .join('') || '<p class="hint" style="padding:12px 0">No account connected yet.</p>';
-  $('audio-results').innerHTML = pb.audio
-    .map((a) => `<div><span class="name">${esc(a.title || 'Untitled')}<small>${esc(a.artist || '')}${a.duration ? ` · ${secs(a.duration / 1000)}` : ''}</small></span><button class="quiet" data-use-audio="${esc(a.id)}">Use</button></div>`)
-    .join('');
-  $('post-history').innerHTML = pb.posts
-    .map((p) => `<div><span class="name">@${esc(p.username)}<small>${p.permalink ? `<a href="${esc(p.permalink)}" target="_blank" rel="noopener">Posted ${new Date(p.created_at).toLocaleString()}</a>` : `Failed: ${esc(p.error || '')}`}</small></span></div>`)
-    .join('');
-  const attach = document.querySelector('input[name="sound"]:checked').value === 'attach';
-  $('post-audio').hidden = !attach;
-  $('video-volume').hidden = !attach;
-  $('post').disabled = !$('post-account').value || !$('post-video').value || (attach && !$('post-audio').value);
+      .join('') || '<p class="hint" style="padding:12px 0">No account yet. Add one and sign in inside the window that opens.</p>';
+  $('adding-note').textContent = pb.adding
+    ? 'A Chrome window is open. Sign in to Instagram in it; the account appears here when you are in.'
+    : pb.note || '';
+  $('add-account').disabled = !!pb.adding;
+
+  $('post-list').innerHTML =
+    pb.videos
+      .map((v) => {
+        const full = v.posted >= pb.accounts.length;
+        return (
+          `<div><input type="checkbox" class="pick" data-render="${esc(v.id)}" ${pb.selected.has(v.id) ? 'checked' : ''} ${full ? 'disabled' : ''}>` +
+          `<span class="name">${esc(v.song_name)}<small>${esc(v.reel_id)}${v.posted ? ` · posted to ${full ? 'every account' : count(v.posted, 'account')}` : ''}</small></span></div>`
+        );
+      })
+      .join('') || '<p class="hint" style="padding:12px 0">No finished videos yet — make some under Finished.</p>';
+
+  $('post-history').innerHTML =
+    pb.posts
+      .map(
+        (p) =>
+          `<div><span class="name">@${esc(p.username)}<small>${
+            p.permalink
+              ? `<a href="${esc(p.permalink)}" target="_blank" rel="noopener">Posted ${new Date(p.created_at).toLocaleString()}</a>`
+              : `Failed: ${esc(p.error || '')}`
+          }</small></span></div>`,
+      )
+      .join('') || '<p class="hint" style="padding:12px 0">Nothing posted yet.</p>';
+
+  const n = pb.selected.size;
+  const accounts = pb.accounts.length;
+  const going = pb.posting;
+  $('post-progress').textContent = going
+    ? `Posting ${going.done} of ${going.total}${going.current ? ` — @${going.current.username}` : ''}…`
+    : '';
+  $('post-batch').disabled = !!going || !n || !accounts;
+  $('post-batch').textContent = going
+    ? `Posting ${going.done}/${going.total}…`
+    : n && accounts
+      ? `Post ${count(n, 'video')} to ${count(accounts, 'account')}`
+      : 'Post';
 }
 
-$('connect').addEventListener(
+$('add-account').addEventListener(
   'click',
   act(async () => {
-    const token = $('token').value.trim();
-    if (!token) return;
-    const { accounts } = await api('POST', '/api/publish/accounts', { token });
-    $('token').value = '';
-    toast(accounts.length === 1 ? `Connected @${accounts[0].username}.` : `Connected ${accounts.length} accounts.`);
-    refreshPublish();
+    await api('POST', '/api/publish/accounts');
+    toast('Opened a Chrome window. Sign in to Instagram in it.');
+    return refreshPublish();
   }),
 );
 
-const searchSounds = act(async () => {
-  const account = $('audio-account').value;
-  const q = $('audio-query').value.trim();
-  if (!account || !q) return toast('Pick an account and type a song or artist name.');
-  ({ audio: pb.audio } = await api('GET', `/api/publish/audio?${new URLSearchParams({ account, q })}`));
+$('post-list').addEventListener('change', (e) => {
+  const box = e.target.closest('input[data-render]');
+  if (!box || box.disabled) return;
+  const id = Number(box.dataset.render);
+  if (box.checked) pb.selected.add(id);
+  else pb.selected.delete(id);
+  return paintPublish();
+});
+
+$('tick-videos').addEventListener('click', () => {
+  const open = pb.videos.filter((v) => v.posted < pb.accounts.length);
+  const all = open.length && open.every((v) => pb.selected.has(v.id));
+  pb.selected = new Set(all ? [] : open.map((v) => v.id));
   paintPublish();
-  if (!pb.audio.length) toast('The API found no sound by that name for this account.');
 });
-$('audio-search').addEventListener('click', searchSounds);
-$('audio-query').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') {
-    e.preventDefault();
-    searchSounds();
-  }
-});
-$('sec-publish').addEventListener('change', paintPublish);
 
 /** A button that acts on its second click. The question fades after a few seconds. */
 function confirmClick(button, question, label, ms = 5000) {
@@ -468,31 +495,18 @@ function confirmClick(button, question, label, ms = 5000) {
   return true;
 }
 
-$('post').addEventListener(
+$('post-batch').addEventListener(
   'click',
   act(async (e) => {
-    if (!confirmClick(e.currentTarget, 'Post it publicly?', 'Post test reel')) return;
-    $('post-result').className = 'hint';
-    $('post-result').textContent = 'Sending the video to Instagram…';
-    try {
-      const { permalink } = await api('POST', '/api/publish/reel', {
-        accountId: $('post-account').value,
-        renderId: $('post-video').value,
-        sound: document.querySelector('input[name="sound"]:checked').value,
-        audioId: $('post-audio').value,
-        videoVolume: $('video-volume').value,
-        audioName: $('audio-name').value.trim(),
-        caption: $('caption').value,
-      });
-      $('post-result').innerHTML = `Posted. <a href="${esc(permalink)}" target="_blank" rel="noopener">View the reel</a>`;
-      toast('The test reel is posted.');
-    } catch (err) {
-      $('post-result').className = 'hint bad';
-      $('post-result').textContent = err.message;
-      throw err;
-    } finally {
-      refreshPublish();
-    }
+    if (!confirmClick(e.currentTarget, 'Post these publicly?', 'Post')) return;
+    const { queued, skipped } = await api('POST', '/api/publish/round-robin', {
+      renderIds: [...pb.selected],
+      caption: $('batch-caption').value,
+    });
+    pb.selected.clear();
+    $('batch-caption').value = '';
+    toast(skipped.length ? `Posting ${queued}. ${skipped.length} were already posted and were left out.` : `Posting ${queued}.`);
+    return refreshPublish();
   }),
 );
 
@@ -903,11 +917,6 @@ document.addEventListener(
     if (d.removeAccount) {
       await api('DELETE', `/api/publish/accounts/${encodeURIComponent(d.removeAccount)}`);
       return refreshPublish();
-    }
-    if (d.useAudio) {
-      $('post-audio').value = d.useAudio;
-      document.querySelector('input[name="sound"][value="attach"]').checked = true;
-      return paintPublish();
     }
   }),
 );

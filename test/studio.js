@@ -85,7 +85,7 @@ test('tables: migrations run once, constraints hold, cascade deletes', () => {
   let db = openDb(file);
   db.close();
   db = openDb(file); // second open must not re-run migrations
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
   const t = Date.now();
   db.prepare("INSERT INTO reels (id, source, file_size, file_mtime, added_at, updated_at) VALUES ('r1','r1.mp4',1,1,?,?)").run(t, t);
   assert.equal(db.prepare('SELECT queued FROM reels').get().queued, 0, 'a downloaded reel waits to be picked');

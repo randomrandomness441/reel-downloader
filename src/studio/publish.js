@@ -1,226 +1,204 @@
 'use strict';
 
 /*
- * Posting finished reels through Instagram's official API (the Instagram Platform).
+ * Posting finished reels to Instagram accounts, round and round.
  *
- * A Facebook login (an Instagram professional account linked to a Facebook Page) is what the
- * sound features need: searching the sounds the API can attach, and attaching one. An
- * Instagram login can post, without them.
+ * An account is one Chrome profile folder (data/accounts/...): its login was done once by
+ * hand in its own window and is reused from then on. A batch maps the ticked videos onto
+ * the accounts round-robin — first video to the first account, second to the next, and
+ * around again — then posts them one at a time, each in its own composer window.
  *
- * The video is sent straight from this computer (a resumable upload), so it needs no
- * public address. Nothing is posted except through an explicit request.
+ * REEL_POSTER=fake (tests) swaps the composer for stand-ins, so nothing touches Chrome.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { tx } = require('./db');
 const { UserError } = require('./worker');
+const { InstagramBrowser } = require('../browser');
+const composer = require('./composer');
 
-const VERSION = 'v27.0';
-const hosts = {
-  facebook: process.env.PUBLISH_FB_HOST || `https://graph.facebook.com/${VERSION}`,
-  instagram: process.env.PUBLISH_IG_HOST || `https://graph.instagram.com/${VERSION}`,
-};
-const POLL_MS = Number(process.env.PUBLISH_POLL_MS) || 3000;
-const WAIT_MS = 10 * 60 * 1000;
+const VIEWPORT = { width: 560, height: 950 }; // the layout whose + opens the composer
+const ADD_TIMEOUT_MS = 10 * 60 * 1000; // how long a sign-in window stays open
+const COOLDOWN_MS = Number(process.env.POST_COOLDOWN_MS) || 5000;
 
 const now = () => Date.now();
 
-const describe = (data) => {
-  const e = data && data.error ? data.error : data || {};
-  const text = e.error_user_msg || e.message || e.error || 'Instagram refused the request';
-  return typeof text === 'string' ? `${text}${e.code ? ` (code ${e.code}${e.error_subcode ? `/${e.error_subcode}` : ''})` : ''}` : 'Instagram refused the request';
-};
+/* ---------- accounts ---------- */
 
-/** One call to the API. `form` makes it a POST; the token is never put into an error message. */
-async function call(host, route, { token, params, form } = {}) {
-  const url = `${host}/${route}?${new URLSearchParams({ access_token: token, ...params })}`;
-  let res;
-  try {
-    res = await fetch(url, {
-      method: form ? 'POST' : 'GET',
-      headers: form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {},
-      body: form,
-    });
-  } catch (err) {
-    throw new Error(`Instagram could not be reached (${err.message}).`);
-  }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.error) throw new UserError(describe(data));
-  return data;
+const listAccounts = (db) =>
+  db.prepare('SELECT id, username, profile_dir AS profileDir, created_at AS createdAt FROM accounts ORDER BY username').all();
+
+/**
+ * Opens a fresh Chrome window; once the user signs into it, the account is saved with the
+ * profile folder it signed in from. One window at a time; the outcome is left in `note`
+ * for the page to show.
+ */
+function addAccount(studio) {
+  if (addJob) throw new UserError('A sign-in window is already open. Finish that one first.');
+  const api = composer.pick();
+  const dir = path.join(studio.dataDir, 'accounts', `login-${Date.now()}`);
+  fs.mkdirSync(dir, { recursive: true });
+  addJob = { since: now() };
+  note = null;
+  addJob.done = (async () => {
+    let username = null;
+    if (api === composer.fake) {
+      username = await api.awaitLogin({});
+    } else {
+      const browser = new InstagramBrowser({ profileDir: dir, viewport: VIEWPORT });
+      addJob.browser = browser;
+      const page = await browser.open();
+      username = await api.awaitLogin({ browser, page, timeoutMs: ADD_TIMEOUT_MS });
+      await browser.close();
+    }
+    const wasJob = addJob;
+    addJob = null;
+    if (!username) {
+      note = wasJob.timedOut ? 'No sign-in in the window; it closed. Try again.' : 'The window closed without a sign-in.';
+      return null;
+    }
+    const rel = path.relative(studio.dataDir, dir);
+    const { changes } = studio.db
+      .prepare('INSERT INTO accounts (username, profile_dir, created_at) VALUES (?,?,?) ON CONFLICT(username) DO NOTHING')
+      .run(username, rel.split(path.sep).join('/'), now());
+    note = changes ? `Added @${username}.` : `@${username} was already in the list.`;
+    return username;
+  })();
+  addJob.done.catch((err) => {
+    addJob = null;
+    note = err.message;
+  });
+  return { since: addJob.since };
 }
 
-/** Asks the token who it is for, and which Instagram accounts it can post to. */
-async function inspectToken(token) {
-  const value = String(token || '').trim();
-  if (value.length < 20) throw new UserError('That does not look like an access token.');
-  let viaFacebook = true;
-  try {
-    await call(hosts.facebook, 'me', { token: value });
-  } catch {
-    viaFacebook = false;
-  }
-  if (!viaFacebook) {
-    let me;
-    try {
-      me = await call(hosts.instagram, 'me', { token: value, params: { fields: 'user_id,username' } });
-    } catch {
-      throw new UserError('Instagram did not recognise that token.');
-    }
-    return [{ id: String(me.user_id), username: me.username, kind: 'instagram', pageId: null, token: value }];
-  }
-  const pages = await call(hosts.facebook, 'me/accounts', {
-    token: value,
-    params: { fields: 'name,instagram_business_account{id,username},access_token', limit: '100' },
-  });
-  const out = (pages.data || [])
-    .filter((page) => page.instagram_business_account)
-    .map((page) => ({
-      id: String(page.instagram_business_account.id),
-      username: page.instagram_business_account.username,
-      kind: 'facebook',
-      pageId: String(page.id),
-      token: page.access_token || value,
-    }));
-  if (!out.length) {
-    throw new UserError('This login has no Instagram professional account linked to a Facebook Page. Switch the account to Creator or Business and link it to a Page first.');
-  }
-  return out;
-}
-
-const listAccounts = (db) => db.prepare('SELECT id, username, kind, page_id, created_at FROM accounts ORDER BY username').all();
-
-/** Connects every account the token can post to. The token stays in the local tables. */
-async function addAccount(db, token) {
-  const accounts = await inspectToken(token);
-  tx(db, () => {
-    for (const a of accounts) {
-      db.prepare(
-        `INSERT INTO accounts (id, username, kind, page_id, token, created_at) VALUES (?,?,?,?,?,?)
-         ON CONFLICT(id) DO UPDATE SET username=excluded.username, kind=excluded.kind, page_id=excluded.page_id, token=excluded.token`,
-      ).run(a.id, a.username, a.kind, a.pageId, a.token, now());
-    }
-  });
-  return listAccounts(db);
+/** Marks the open sign-in window as timed out and closes it. */
+async function cancelAddAccount() {
+  if (!addJob) return;
+  addJob.timedOut = true;
+  const { browser } = addJob;
+  if (browser) await browser.close().catch(() => {});
 }
 
 function removeAccount(db, id) {
-  db.prepare('DELETE FROM accounts WHERE id=?').run(String(id));
+  db.prepare('DELETE FROM accounts WHERE id=?').run(Number(id));
 }
 
-function accountFor(db, id) {
-  const account = db.prepare('SELECT * FROM accounts WHERE id=?').get(String(id));
-  if (!account) throw new UserError('Connect that Instagram account first.');
-  return account;
-}
-
-/** Searches the sounds the API can attach to a reel: music, or sounds from existing reels. */
-async function searchAudio(db, { accountId, query, type = 'music' }) {
-  if (type !== 'music' && type !== 'original_sound') throw new UserError('Unknown kind of sound.');
-  const account = accountFor(db, accountId);
-  if (account.kind !== 'facebook') throw new UserError('Searching sounds needs a login through Facebook, with a Page linked to the account.');
-  const data = await call(hosts.facebook, 'ig_audio', {
-    token: account.token,
-    params: { audio_type: type, user_id: account.id, search_query: String(query || '').slice(0, 100) },
-  });
-  return (data.audio || []).map((a) => ({ id: String(a.audio_id), title: a.title || '', artist: a.display_artist || '', duration: a.duration_in_ms || null }));
-}
-
-/** Waits until the container has the video, or reports why it could not. */
-async function settled(host, token, id) {
-  const until = Date.now() + WAIT_MS;
-  for (;;) {
-    const { status_code: status } = await call(host, id, { token, params: { fields: 'status_code' } });
-    if (status === 'FINISHED') return;
-    if (status === 'ERROR' || status === 'EXPIRED') throw new UserError(`Instagram could not take the video (status ${status}).`);
-    if (Date.now() > until) throw new UserError('Instagram took too long to take the video.');
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-  }
-}
+/* ---------- posting, round and round ---------- */
 
 /**
- * Posts one finished video to one account, once.
- * sound: 'video' keeps the sound that is in the video; 'attach' adds a sound found with
- * searchAudio and sets how loud the video's own sound stays.
+ * Maps the ticked videos onto the accounts and starts posting. Returns at once with the
+ * plan; `done` resolves when the whole batch went out (the route ignores it, tests await it).
  */
-async function postReel(studio, job) {
-  const { db, outputDir } = studio;
-  if (job.sound !== 'video' && job.sound !== 'attach') throw new UserError('Choose how the reel should sound.');
-  if (job.sound === 'attach' && !job.audioId) throw new UserError('Search a sound and pick one to attach.');
-  const account = accountFor(db, job.accountId);
-  const render = db
-    .prepare("SELECT id, output FROM renders WHERE id=? AND status='done' AND output IS NOT NULL")
-    .get(Number(job.renderId));
-  if (!render) throw new UserError('That is not a finished video.');
-  if (db.prepare('SELECT 1 FROM posts WHERE render_id=? AND account_id=? AND ig_media_id IS NOT NULL').get(render.id, account.id)) {
-    throw new UserError('That video has already been posted to that account.');
-  }
-  const file = path.join(outputDir, render.output);
-  if (!fs.existsSync(file)) throw new UserError('The finished video is not on disk any more.');
+function postBatch(studio, job, { poster, cooldownMs = COOLDOWN_MS } = {}) {
+  const { db, outputDir, dataDir } = studio;
+  // A poster handed in replaces the composer outright (tests); otherwise the composer picks
+  // real Chrome or the fake, from REEL_POSTER.
+  const post = poster || composer.pick().postVideo;
+  const real = !poster && composer.pick() !== composer.fake;
+  const accounts = listAccounts(db);
+  if (!accounts.length) throw new UserError('Add an Instagram account first.');
+  if (batch.running) throw new UserError('A batch is already going out. Wait for it.');
 
-  const { lastInsertRowid: postId } = db.prepare('INSERT INTO posts (render_id, account_id, created_at) VALUES (?,?,?)').run(render.id, account.id, now());
-  const host = hosts[account.kind];
-  const token = account.token;
-  try {
-    const form = new URLSearchParams({ media_type: 'REELS', upload_type: 'resumable' });
-    if (job.caption) form.set('caption', String(job.caption).slice(0, 2200));
-    if (job.audioName) form.set('audio_name', String(job.audioName).slice(0, 100));
-    if (job.sound === 'attach') {
-      form.set(
-        'audio_configuration',
-        JSON.stringify({ audio_id: String(job.audioId), audio_volume: clampVolume(job.audioVolume, 100), video_volume: clampVolume(job.videoVolume, 100) }),
-      );
+  const ids = [...new Set((Array.isArray(job.renderIds) ? job.renderIds : []).map(Number).filter(Boolean))];
+  const renders = ids
+    .map((id) => db.prepare("SELECT id, output, reel_id FROM renders WHERE id=? AND status='done' AND output IS NOT NULL").get(id))
+    .filter(Boolean);
+  if (!renders.length) throw new UserError('Tick some finished videos first.');
+
+  const caption = String(job.caption || '').trim();
+  const jobs = [];
+  const skipped = [];
+  const counts = new Map(accounts.map((a) => [a.id, db.prepare('SELECT COUNT(*) AS n FROM posts WHERE account_id=? AND media_code IS NOT NULL').get(a.id).n]));
+  for (const render of renders) {
+    // Round and round: the account with the fewest posts takes the next video (ties go to
+    // the first in order), so the batches stay even and a restart changes nothing.
+    const [account] = accounts
+      .filter((a) => !db.prepare('SELECT 1 FROM posts WHERE render_id=? AND account_id=? AND media_code IS NOT NULL').get(render.id, a.id))
+      .sort((a, b) => counts.get(a.id) - counts.get(b.id) || a.username.localeCompare(b.username));
+    if (!account) {
+      skipped.push(render.id);
+      continue;
     }
-    const container = await call(host, `${account.id}/media`, { token, form });
-
-    const bytes = fs.readFileSync(file);
-    let res;
-    try {
-      res = await fetch(container.uri, {
-        method: 'POST',
-        headers: { Authorization: `OAuth ${token}`, offset: '0', file_size: String(bytes.length) },
-        body: bytes,
-      });
-    } catch (err) {
-      throw new Error(`The video could not be sent to Instagram (${err.message}).`);
-    }
-    const uploaded = await res.json().catch(() => ({}));
-    if (!res.ok) throw new UserError(describe(uploaded));
-
-    await settled(host, token, container.id);
-    const published = await call(host, `${account.id}/media_publish`, { token, form: new URLSearchParams({ creation_id: container.id }) });
-    const { permalink } = await call(host, published.id, { token, params: { fields: 'permalink' } });
-    db.prepare('UPDATE posts SET ig_media_id=?, permalink=?, error=NULL WHERE id=?').run(String(published.id), permalink || null, postId);
-    return { permalink, igMediaId: String(published.id) };
-  } catch (err) {
-    db.prepare('UPDATE posts SET error=? WHERE id=?').run(err.message, postId);
-    throw err;
+    counts.set(account.id, counts.get(account.id) + 1);
+    jobs.push({ render, account });
   }
+  if (!jobs.length) throw new UserError('Every ticked video was already posted to every account.');
+
+  batch = { running: true, total: jobs.length, done: 0, failed: 0, current: null, startedAt: now() };
+  const done = (async () => {
+    for (const [i, j] of jobs.entries()) {
+      batch.current = { username: j.account.username, reel: j.render.reel_id };
+      const { lastInsertRowid: postId } = db
+        .prepare('INSERT INTO posts (render_id, account_id, created_at) VALUES (?,?,?)')
+        .run(j.render.id, j.account.id, now());
+      try {
+        const file = path.join(outputDir, j.render.output);
+        let result;
+        if (real) {
+          const browser = new InstagramBrowser({ profileDir: path.join(dataDir, j.account.profileDir), viewport: VIEWPORT });
+          const page = await browser.open();
+          if (!(await browser.isLoggedIn().catch(() => false))) {
+            await browser.close().catch(() => {});
+            throw new UserError(`@${j.account.username} is not signed in any more. Remove the account and add it again.`);
+          }
+          result = await post({ browser, page, videoPath: file, caption });
+          await browser.close().catch(() => {});
+        } else {
+          result = await post({ videoPath: file, caption });
+        }
+        db.prepare('UPDATE posts SET media_code=?, permalink=?, error=NULL WHERE id=?').run(result.code || null, result.permalink || null, postId);
+      } catch (err) {
+        batch.failed += 1;
+        db.prepare('UPDATE posts SET error=? WHERE id=?').run(`@${j.account.username}: ${err.message}`, postId);
+      }
+      batch.done += 1;
+      batch.current = null;
+      if (i < jobs.length - 1) await new Promise((resolve) => setTimeout(resolve, cooldownMs));
+    }
+    batch.running = false;
+  })();
+  done.catch(() => {
+    batch.running = false;
+  });
+  return { queued: jobs.length, skipped, done };
 }
 
-function clampVolume(value, fallback) {
-  const n = Number(value);
-  return Number.isFinite(n) && n >= 1 ? Math.min(100, Math.round(n)) : fallback;
-}
+/* ---------- what the page shows ---------- */
 
-/** What the page shows: the accounts, the finished videos, and what was posted where. */
 function publishState(studio) {
   const { db } = studio;
-  const accounts = listAccounts(db);
-  const videos = db
-    .prepare(
-      `SELECT r.id, r.output, r.out_duration, re.id AS reel_id, s.name AS song_name
-       FROM renders r JOIN reels re ON re.id=r.reel_id JOIN songs s ON s.id=r.song_id
-       WHERE r.status='done' AND r.output IS NOT NULL ORDER BY r.finished_at DESC`,
-    )
-    .all();
-  const posts = db
-    .prepare(
-      `SELECT p.id, p.render_id, p.account_id, a.username, p.ig_media_id, p.permalink, p.error, p.created_at
-       FROM posts p JOIN accounts a ON a.id=p.account_id ORDER BY p.id DESC LIMIT 50`,
-    )
-    .all();
-  return { accounts, videos, posts };
+  return {
+    accounts: listAccounts(db),
+    videos: db
+      .prepare(
+        `SELECT r.id, r.output, re.id AS reel_id, re.source, s.name AS song_name,
+          (SELECT COUNT(*) FROM posts p WHERE p.render_id = r.id AND p.media_code IS NOT NULL) AS posted
+         FROM renders r JOIN reels re ON re.id = r.reel_id JOIN songs s ON s.id = r.song_id
+         WHERE r.status = 'done' AND r.output IS NOT NULL
+         ORDER BY r.finished_at DESC LIMIT 200`,
+      )
+      .all(),
+    posts: db
+      .prepare(
+        `SELECT p.id, p.render_id, p.account_id, a.username, p.media_code, p.permalink, p.error, p.created_at
+         FROM posts p JOIN accounts a ON a.id = p.account_id ORDER BY p.id DESC LIMIT 50`,
+      )
+      .all(),
+    adding: addJob ? { since: addJob.since } : null,
+    note,
+    posting: batch.running ? { ...batch } : null,
+  };
 }
 
-module.exports = { addAccount, removeAccount, listAccounts, searchAudio, postReel, publishState };
+/** Closes a sign-in window that is still open, for the app shutting down. */
+async function close() {
+  const job = addJob;
+  if (job && job.browser) await job.browser.close().catch(() => {});
+}
+
+let addJob = null; // the one open sign-in window, if any
+let note = null; // how the last add ended, for the page
+let batch = { running: false, total: 0, done: 0, failed: 0, current: null };
+
+module.exports = { addAccount, cancelAddAccount, removeAccount, listAccounts, postBatch, publishState, close };
