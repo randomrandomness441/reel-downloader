@@ -165,6 +165,7 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, outputDir =
   const removeCookies = () => fsp.rm(cookiesFile, { force: true }).catch(() => {});
   const studio = withStudio ? new Studio({ dataDir, downloadDir, outputDir, bus, db, projects, codeOf: (pid, name) => storeFor(pid).codeForFile(name) }) : null;
   if (studio) publish.recover(db);
+  if (studio) publish.auditPosts(db); // logs a line if activity counts more posts than were written down
   let searchPid = null; // which project the one search / download at a time belongs to
   let downloadPid = null;
   // The login in the finder's own Chrome profile does the searching and the yt-dlp downloads.

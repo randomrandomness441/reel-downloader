@@ -83,6 +83,10 @@ async function cancelAddAccount() {
   if (browser) await browser.close().catch(() => {});
 }
 
+/**
+ * Removes an account and, with it, every post to it: its history goes too (the database cascades from the account).
+ * Deleting a project or a song does not do this; their finished posts are kept.
+ */
 function removeAccount(db, id) {
   db.q('DELETE FROM accounts WHERE id=?').run(Number(id));
 }
@@ -107,17 +111,17 @@ function resolveItems(studio, job) {
   const items = [];
   const renderIds = [...new Set((Array.isArray(job.renderIds) ? job.renderIds : []).map(Number).filter(Boolean))];
   for (const id of renderIds) {
-    const r = db.q("SELECT r.id, r.output, re.id AS reel_id, re.code, re.project_id FROM renders r JOIN reels re ON re.id=r.reel_id WHERE r.id=? AND r.status='done' AND r.output IS NOT NULL").get(id);
-    if (r) items.push({ renderId: r.id, reelId: r.reel_id, code: r.code, projectId: r.project_id, file: path.join(outputDir, r.output), caption: captionOf(db, r.project_id, r.code) });
+    const r = db.q("SELECT r.id, r.output, re.id AS reel_id, re.code, re.project_id, s.name AS song_name FROM renders r JOIN reels re ON re.id=r.reel_id JOIN songs s ON s.id=r.song_id WHERE r.id=? AND r.status='done' AND r.output IS NOT NULL").get(id);
+    if (r) items.push({ renderId: r.id, reelId: r.reel_id, code: r.code, projectId: r.project_id, file: path.join(outputDir, r.output), songName: r.song_name, caption: captionOf(db, r.project_id, r.code) });
   }
   for (const id of [...new Set((Array.isArray(job.variants) ? job.variants : []).map(Number).filter(Boolean))]) {
     // An edited video: its own file, made from a finished video.
-    const v = db.q("SELECT v.id, v.code, v.project_id, v.render_id, v.file, re.id AS reel_id FROM variants v JOIN renders r ON r.id=v.render_id JOIN reels re ON re.id=r.reel_id WHERE v.id=? AND r.status='done'").get(id);
-    if (v && fs.existsSync(path.join(outputDir, v.file))) items.push({ renderId: v.render_id, variantId: v.id, reelId: v.reel_id, code: v.code, projectId: v.project_id, file: path.join(outputDir, v.file), caption: captionOf(db, v.project_id, v.code) });
+    const v = db.q("SELECT v.id, v.code, v.project_id, v.render_id, v.file, re.id AS reel_id, s.name AS song_name FROM variants v JOIN renders r ON r.id=v.render_id JOIN reels re ON re.id=r.reel_id JOIN songs s ON s.id=r.song_id WHERE v.id=? AND r.status='done'").get(id);
+    if (v && fs.existsSync(path.join(outputDir, v.file))) items.push({ renderId: v.render_id, variantId: v.id, reelId: v.reel_id, code: v.code, projectId: v.project_id, file: path.join(outputDir, v.file), songName: v.song_name, caption: captionOf(db, v.project_id, v.code) });
   }
   for (const clip of Array.isArray(job.clips) ? job.clips : []) {
     const r = db.q("SELECT id, source, code, project_id FROM reels WHERE project_id=? AND code=? AND stage!='missing'").get(Number(clip.projectId) || 1, String(clip.code));
-    if (r) items.push({ renderId: null, reelId: r.id, code: r.code, projectId: r.project_id, clip: r.source, file: path.join(downloadDir, r.source), caption: captionOf(db, r.project_id, r.code) });
+    if (r) items.push({ renderId: null, reelId: r.id, code: r.code, projectId: r.project_id, clip: r.source, file: path.join(downloadDir, r.source), songName: null, caption: captionOf(db, r.project_id, r.code) });
   }
   return items;
 }
@@ -135,21 +139,27 @@ function coverage(studio, job, accounts) {
   return out;
 }
 
+const LIVE = "(media_code IS NOT NULL OR status IN ('scheduled','queued','posting','unknown'))";
+
+/**
+ * Has a finished video of this reel gone to this account, from a made video that has since been removed (a song
+ * deleted, or the reel made again with another song)? Its post is kept without its render, so it is found by reel.
+ * The same reel is not posted to one account twice that way.
+ */
+const detached = (db, item, account) =>
+  Boolean(db.q("SELECT 1 FROM posts WHERE render_id IS NULL AND clip IS NULL AND project_id=? AND code=? AND account_id=? AND status IN ('done','unknown')").get(item.projectId, item.code, account.id));
+
 /** Has any video made from this item's render gone, or been promised, to this account? (The same video is never posted twice to one account.) */
 function renderTaken(db, item, account) {
   if (!item.renderId) return false;
-  const live = "(media_code IS NOT NULL OR status IN ('scheduled','queued','posting','unknown'))";
-  return Boolean(db.q(`SELECT 1 FROM posts WHERE render_id=? AND account_id=? AND ${live}`).get(item.renderId, account.id));
+  return Boolean(db.q(`SELECT 1 FROM posts WHERE render_id=? AND account_id=? AND ${LIVE}`).get(item.renderId, account.id)) || detached(db, item, account);
 }
 
 /** Has this item already gone, or been promised, to this account? */
 function promised(db, item, account) {
-  const live = "(media_code IS NOT NULL OR status IN ('scheduled','queued','posting','unknown'))";
-  return item.variantId
-    ? db.q(`SELECT 1 FROM posts WHERE variant_id=? AND account_id=? AND ${live}`).get(item.variantId, account.id)
-    : item.renderId
-    ? db.q(`SELECT 1 FROM posts WHERE render_id=? AND account_id=? AND variant_id IS NULL AND ${live}`).get(item.renderId, account.id)
-    : db.q(`SELECT 1 FROM posts WHERE render_id IS NULL AND project_id=? AND code=? AND account_id=? AND ${live}`).get(item.projectId, item.code, account.id);
+  if (item.variantId) return Boolean(db.q(`SELECT 1 FROM posts WHERE variant_id=? AND account_id=? AND ${LIVE}`).get(item.variantId, account.id)) || detached(db, item, account);
+  if (item.renderId) return Boolean(db.q(`SELECT 1 FROM posts WHERE render_id=? AND account_id=? AND variant_id IS NULL AND ${LIVE}`).get(item.renderId, account.id)) || detached(db, item, account);
+  return Boolean(db.q(`SELECT 1 FROM posts WHERE clip IS NOT NULL AND project_id=? AND code=? AND account_id=? AND ${LIVE}`).get(item.projectId, item.code, account.id));
 }
 
 /**
@@ -174,8 +184,9 @@ function assign(db, items, accounts) {
 }
 
 function insertPosts(db, jobs, status, caption, dueFor = () => null) {
-  const insert = db.q('INSERT INTO posts (render_id, account_id, status, caption, due_at, project_id, code, clip, created_at, variant_id) VALUES (?,?,?,?,?,?,?,?,?,?)');
-  for (const j of jobs) j.postId = insert.run(j.item.renderId, j.account.id, status, j.item.caption ?? caption, dueFor(j), j.item.projectId, j.item.code, j.item.clip || null, now(), j.item.variantId || null).lastInsertRowid;
+  // The file and song are written on the post too, so the post still says what it was after its video is removed.
+  const insert = db.q('INSERT INTO posts (render_id, account_id, status, caption, due_at, project_id, code, clip, created_at, variant_id, file_name, song_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
+  for (const j of jobs) j.postId = insert.run(j.item.renderId, j.account.id, status, j.item.caption ?? caption, dueFor(j), j.item.projectId, j.item.code, j.item.clip || null, now(), j.item.variantId || null, path.basename(j.item.file), j.item.songName ?? null).lastInsertRowid;
 }
 
 /**
@@ -354,17 +365,24 @@ function publishState(studio, projectId = null) {
     accounts: listAccounts(db),
     videos: db
       .q(
-        `SELECT r.id, r.output, re.id AS reel_id, re.source, s.name AS song_name,
-          (SELECT COUNT(*) FROM posts p WHERE p.render_id = r.id AND p.media_code IS NOT NULL) AS posted
+        `SELECT r.id, r.output, re.id AS reel_id, re.source, s.name AS song_name
          FROM renders r JOIN reels re ON re.id = r.reel_id JOIN songs s ON s.id = r.song_id
          WHERE r.status = 'done' AND r.output IS NOT NULL AND (? IS NULL OR re.project_id = ?)
          ORDER BY r.finished_at DESC LIMIT 200`,
       )
       .all(projectId, projectId),
+    // Posted per reel code, over every post of the project (the list below is only the latest 50): the same count the Board and Home show.
+    posted: Object.fromEntries(
+      db.q('SELECT code, COUNT(*) AS n FROM posts WHERE media_code IS NOT NULL AND (? IS NULL OR project_id = ?) GROUP BY code').all(projectId, projectId).map((r) => [r.code, r.n]),
+    ),
+    // A post keeps its file and song name, so one whose made video was removed still says what it was.
     posts: db
       .q(
-        `SELECT p.id, p.render_id, p.variant_id, p.account_id, a.username, p.status, p.media_code, p.permalink, p.error, p.created_at, p.due_at, p.project_id, p.code
-         FROM posts p JOIN accounts a ON a.id = p.account_id WHERE (? IS NULL OR p.project_id = ?) ORDER BY p.id DESC LIMIT 50`,
+        `SELECT p.id, p.render_id, p.variant_id, p.account_id, a.username, p.status, p.media_code, p.permalink, p.error, p.created_at, p.due_at, p.project_id, p.code,
+           COALESCE(s.name, p.song_name, p.file_name, p.code) AS song
+         FROM posts p JOIN accounts a ON a.id = p.account_id
+           LEFT JOIN renders r ON r.id = p.render_id LEFT JOIN songs s ON s.id = r.song_id
+         WHERE (? IS NULL OR p.project_id = ?) ORDER BY p.id DESC LIMIT 50`,
       )
       .all(projectId, projectId),
     adding: addJob ? { since: addJob.since } : null,
@@ -389,6 +407,27 @@ function settle(db, id, posted) {
   else db.q("UPDATE posts SET status='failed', error='Checked on Instagram: it was not posted.' WHERE id=?").run(row.id);
 }
 
+/**
+ * Startup check (logs, changes nothing): activity counts a `post` for each post that went out, so for each day and
+ * project it cannot be more than the finished posts written down. A day with more is logged once. (A post is dated by
+ * the day it was written down, so one that was queued before midnight and went out after it can show here.)
+ */
+function auditPosts(db, log = console.log) {
+  const dayOf = (t) => new Intl.DateTimeFormat('sv-SE').format(new Date(t));
+  const written = new Map();
+  for (const r of db.q('SELECT project_id, created_at FROM posts WHERE media_code IS NOT NULL').all()) {
+    const key = `${dayOf(r.created_at)}|${r.project_id}`;
+    written.set(key, (written.get(key) || 0) + 1);
+  }
+  const short = [];
+  for (const r of db.q("SELECT day, project_id, SUM(n) AS n FROM activity WHERE kind='post' GROUP BY day, project_id").all()) {
+    const have = written.get(`${r.day}|${r.project_id}`) || 0;
+    if (r.n > have) short.push(`${r.day} project ${r.project_id}: ${r.n} counted, ${have} written down`);
+  }
+  if (short.length) log(`Post audit: more posts are counted than written down (${short.join('; ')}). Nothing was changed.`);
+  return short;
+}
+
 /** Closes a sign-in window that is still open, for the app shutting down. */
 async function close() {
   const job = addJob;
@@ -401,4 +440,4 @@ let batch = { running: false, total: 0, done: 0, failed: 0, current: null };
 let pending = []; // posts written down and waiting for the poster
 let drain = null; // the poster working through them, while there is something to do
 
-module.exports = { addAccount, cancelAddAccount, removeAccount, listAccounts, accountsFor, coverage, postBatch, schedulePosts, sendDue, publishState, recover, settle, close };
+module.exports = { addAccount, cancelAddAccount, removeAccount, listAccounts, accountsFor, coverage, postBatch, schedulePosts, sendDue, publishState, recover, settle, auditPosts, close };

@@ -547,7 +547,7 @@ export function paintActions() {
         .slice(0, 3)
         .map((p) => {
           const what = p.status === 'done' ? `<a href="${esc(p.permalink)}" target="_blank" rel="noopener">Posted ${new Date(p.created_at).toLocaleString()}</a>` : p.status === 'failed' ? `Failed: ${esc(p.error || '')}` : p.status === 'unknown' ? 'Check Instagram: it may have gone out' : p.status === 'posting' ? 'Posting now…' : p.status === 'scheduled' ? `Scheduled for ${new Date(p.due_at).toLocaleString()}` : 'Waiting its turn';
-          return `<div><span class="name">@${esc(p.username)}<small>${what}</small></span></div>`;
+          return `<div><span class="name">@${esc(p.username)} · ${esc(p.song || p.code)}<small>${what}</small></span></div>`;
         })
         .join('')
     : '';

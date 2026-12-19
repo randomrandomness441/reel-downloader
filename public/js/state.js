@@ -57,7 +57,7 @@ function blank(pid) {
     busyElsewhere: false,
     folders: {},
     st: { on: true, reels: [], songs: [], photos: [], renders: [], counts: {}, current: null },
-    pub: { accounts: [], videos: [], posts: [], adding: null, note: null, posting: null },
+    pub: { accounts: [], videos: [], posts: [], posted: {}, adding: null, note: null, posting: null },
     selected: new Set(),
     songId: savedSong(pid),
     tab: null,
@@ -109,9 +109,9 @@ export async function loadStudio(P = S.P) {
 export async function loadPublish(P = S.P) {
   try {
     const s = P.st.on ? await api('GET', `/api/p/${P.id}/publish/state`) : {};
-    Object.assign(P.pub, { accounts: s.accounts || [], videos: s.videos || [], posts: s.posts || [], adding: s.adding || null, note: s.note || null, posting: s.posting || null });
+    Object.assign(P.pub, { accounts: s.accounts || [], videos: s.videos || [], posts: s.posts || [], posted: s.posted || {}, adding: s.adding || null, note: s.note || null, posting: s.posting || null });
   } catch {
-    Object.assign(P.pub, { accounts: [], videos: [], posts: [], adding: null, posting: null });
+    Object.assign(P.pub, { accounts: [], videos: [], posts: [], posted: {}, adding: null, posting: null });
   }
   S.accounts = P.pub.accounts;
 }

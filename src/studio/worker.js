@@ -42,6 +42,16 @@ function inside(root, rel) {
   return abs;
 }
 
+/**
+ * Removes the waiting posts (scheduled, queued) of videos that are about to go, in the same step as the videos. `where` is
+ * a condition on posts. A post going out right now is not removed (its record would be lost): the removal is refused.
+ * Finished posts are not touched here: the database keeps them on record (migration 15).
+ */
+function dropWaitingPosts(db, where, args) {
+  if (db.q(`SELECT 1 FROM posts WHERE status='posting' AND (${where})`).get(...args)) throw new UserError('A post of this video is going out right now. Try again when it has gone out.');
+  db.q(`DELETE FROM posts WHERE status IN ('scheduled','queued') AND (${where})`).run(...args);
+}
+
 class Studio {
   /**
    * `db`: a shared database (the app owns it); without one the studio opens and owns its own.
@@ -259,7 +269,10 @@ class Studio {
       if (row.stage === 'missing' || seen.has(row.id)) continue;
       tx(db, () => {
         db.q("UPDATE reels SET stage='missing', error='the video file is gone from downloads/', updated_at=? WHERE id=?").run(now(), row.id);
-        db.q("DELETE FROM renders WHERE reel_id=? AND status IN ('pending','skipped','failed')").run(row.id);
+        // The waiting posts of these renders go with them; one going out right now keeps its render (it is not dropped).
+        const gone = "SELECT id FROM renders WHERE reel_id=? AND status IN ('pending','skipped','failed') AND id NOT IN (SELECT render_id FROM posts WHERE status='posting' AND render_id IS NOT NULL)";
+        db.q(`DELETE FROM posts WHERE status IN ('scheduled','queued') AND render_id IN (${gone})`).run(row.id);
+        db.q(`DELETE FROM renders WHERE id IN (${gone})`).run(row.id);
       });
       this.changed();
     }
@@ -553,7 +566,12 @@ class Studio {
     this.cancelFor({ songId: id });
     const outputs = this.db.q('SELECT output FROM renders WHERE song_id=? AND output IS NOT NULL').all(id);
     const edited = this.db.q('SELECT v.file FROM variants v JOIN renders r ON r.id=v.render_id WHERE r.song_id=?').all(id);
-    this.db.q('DELETE FROM songs WHERE id=?').run(id); // its renders, their edited videos and their posts go with it
+    // The song's made videos and their edited videos go with it (cascade). Their waiting posts go in the same step; finished
+    // posts stay on record, with the file and song name they went out with (migration 15), so the history survives.
+    tx(this.db, () => {
+      dropWaitingPosts(this.db, 'render_id IN (SELECT id FROM renders WHERE song_id=?)', [id]);
+      this.db.q('DELETE FROM songs WHERE id=?').run(id);
+    });
     for (const o of outputs) fs.rmSync(inside(this.outputDir, o.output), { force: true });
     for (const v of edited) fs.rmSync(inside(this.outputDir, v.file), { force: true });
     fs.rmSync(inside(this.dataDir, song.file), { force: true });
@@ -640,4 +658,4 @@ function clampNum(value, min, max, fallback) {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 }
 
-module.exports = { Studio, UserError, SONG_EXT, PHOTO_EXT, inside };
+module.exports = { Studio, UserError, SONG_EXT, PHOTO_EXT, inside, dropWaitingPosts };
