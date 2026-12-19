@@ -92,7 +92,7 @@ function coerceField(field, value) {
     case 'accounts':
       return Array.isArray(value) ? [...new Set(value.map(Number).filter(Number.isInteger))] : [];
     default:
-      return value == null ? fallback ?? '' : String(value).slice(0, field.type === 'longtext' ? 5000 : 300);
+      return value == null ? fallback ?? '' : String(value).slice(0, field.type === 'longtext' ? 30000 : 300);
   }
 }
 
