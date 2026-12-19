@@ -5,6 +5,7 @@ import { S, currentSong, chooseSong, loadStudio } from './state.js';
 
 let editing = null; // the song the form is for: { id } when it exists, {} for a new one, null when the form is closed
 let host = null;
+let saving = false; // a save of the form is going on
 
 const TAG = ([text, cls]) => `<span class="pill text ${cls}">${text}</span>`;
 const STAGE = { new: ['waiting', 'dim'], separating: ['preparing', 'live'], ready: ['ready', 'ok'], failed: ['failed', 'bad'], missing: ['file gone', 'dim'] };
@@ -24,10 +25,10 @@ export function mountAssets(root) {
         <label>Name <input id="song-name" type="text" placeholder="e.g. Rihaayi, first 40 seconds"></label>
         <label>Volume <span class="hint">1 is as recorded</span> <input id="song-volume" type="number" min="0.05" max="4" step="0.05" value="1"></label>
         <div class="wide" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
-          <label>Start at <span class="hint">seconds into the song</span> <input id="song-start" type="number" min="0" step="0.1" value="0"></label>
-          <label>End at <span class="hint">seconds; empty = to the end</span> <input id="song-end" type="number" min="0" step="0.1" placeholder="to the end"></label>
+          <label>Start at <span class="hint">seconds into the song</span> <input id="song-start" type="number" min="0" step="any" value="0"></label>
+          <label>End at <span class="hint">seconds; empty = to the end</span> <input id="song-end" type="number" min="0" step="any" placeholder="to the end"></label>
         </div>
-        <div class="wide row"><button type="button" class="quiet" id="song-play" data-play="form" title="Plays only the part between Start and End, as typed">Play</button><span id="song-used" class="hint"></span><span id="song-remade" class="hint"></span></div>
+        <div class="wide row"><button type="button" class="quiet" id="song-play" data-play="form" title="Plays only the part between Start and End, as typed">Play</button><span id="song-used" class="hint"></span></div>
         <label class="wide">Lyrics <span class="hint">optional. A line may start with its time in the song, like [00:31.20]</span>
           <textarea id="song-lyrics" rows="5" placeholder="[00:31.20] first line&#10;[00:35.80] second line"></textarea>
         </label>
@@ -93,10 +94,18 @@ function paintSongs() {
 let player = null;
 let playingKey = null; // 'list-<id>' or 'form' while something plays
 let stopAt = null; // seconds into the file where this preview ends, or null for the end of the file
+let stopTimer = null; // fires at stopAt: timeupdate comes only about four times a second
 
 const mediaUrl = (rel) => `/studio/media/songs/${encodeURIComponent(String(rel).split('/').pop())}`;
 
+/** Stops whatever plays. The Assets page calls this when it is left. */
+export function stopPreview() {
+  stopPlaying();
+}
+
 function stopPlaying() {
+  clearTimeout(stopTimer);
+  stopTimer = null;
   if (player) {
     player.pause();
     player.removeAttribute('src');
@@ -125,10 +134,19 @@ function playPart(key, src, end = null) {
   stopAt = end;
   playingKey = key;
   player.src = src;
-  player.play().catch(() => {
+  player.play().then(() => armStop(key)).catch(() => {
     if (playingKey === key) stopPlaying();
   });
   paintPlayButtons();
+}
+
+/** Schedules the stop at `stopAt` from where playback is now (the start of the part), so it lands within about 50 ms. */
+function armStop(key) {
+  clearTimeout(stopTimer);
+  if (stopAt == null || playingKey !== key) return;
+  stopTimer = setTimeout(() => {
+    if (playingKey === key) stopPlaying();
+  }, Math.max(0, (stopAt - player.currentTime) * 1000));
 }
 
 /** What a song's Play button plays: its slice when it has one, else the original from Start (with a media fragment to End). */
@@ -138,13 +156,32 @@ function previewOf(song) {
   return { src: `${mediaUrl(song.file)}#t=${song.start_offset}${end != null ? `,${end}` : ''}`, end };
 }
 
+// The same rules as the server (worker.js checkPart): a part is at least 1.5 s, End may sit 0.05 s past the length.
+const MIN_PART = 1.5;
+const END_SLACK = 0.05;
+
 /** The same checks the server makes on a save, so a wrong Start or End is said before the save. */
 function partProblem(start, end, length) {
   if (!Number.isFinite(start) || start < 0 || start >= length) return `Start must be inside the song (0 to ${length.toFixed(1)} s).`;
   if (!Number.isFinite(end)) return 'End must be a number of seconds.';
-  if (end > length) return `End cannot be later than the song's length (${length.toFixed(1)} s).`;
-  if (end < start + 1) return 'End must be at least 1 s later than Start.';
+  if (end > length + END_SLACK) return `End cannot be later than the song's length (${length.toFixed(1)} s).`;
+  if (end < start + MIN_PART) return `End must be at least ${MIN_PART} s later than Start.`;
   return '';
+}
+
+/** The length of a song file as this browser reads it, or null when it cannot be read here (the server checks then). */
+function fileLength(file) {
+  return new Promise((resolve) => {
+    const audio = new Audio();
+    const url = URL.createObjectURL(file);
+    const done = (value) => {
+      URL.revokeObjectURL(url);
+      resolve(value);
+    };
+    audio.onloadedmetadata = () => done(Number.isFinite(audio.duration) ? audio.duration : null);
+    audio.onerror = () => done(null);
+    audio.src = url;
+  });
 }
 
 /** The End field as a number, or null when it is empty (to the end of the song). */
@@ -165,10 +202,6 @@ function paintFormLength() {
   else if (song) used = `Uses ${(song.duration - start).toFixed(1)} s, to the end of the song`;
   $('song-used').textContent = used;
   $('song-used').className = problem ? 'hint bad' : 'hint';
-  // The videos that a save makes again: every one of this song that was not skipped.
-  const changed = song && !problem && (start !== song.start_offset || end !== (song.end_offset ?? null));
-  const remade = changed ? S.P.st.renders.filter((r) => r.song_id === song.id && r.status !== 'skipped').length : 0;
-  $('song-remade').textContent = remade ? `Saving makes ${remade} video${remade === 1 ? '' : 's'} again.` : '';
 }
 
 /** Plays the form's Start and End as typed, from the original file (the slice may not match them yet). */
@@ -276,22 +309,38 @@ function wire(root) {
   root.addEventListener('submit', act(async (e) => {
     if (e.target.id !== 'song-form') return;
     e.preventDefault();
-    const lyrics = $('song-lyrics').value;
-    if (editing.id) {
-      await api('PATCH', `${base()}/studio/songs/${editing.id}`, { name: $('song-name').value, start_offset: $('song-start').value, end_offset: $('song-end').value, volume: $('song-volume').value, lyrics });
-      toast('Song saved. Its videos will be made again.');
-    } else {
-      const file = $('song-file').files[0];
-      if (!file) return;
-      const id = await addSongFile(file, { name: $('song-name').value, start: $('song-start').value, volume: $('song-volume').value });
-      // The end is set after the upload, when the song's length is known to the server.
-      const patch = endValue() != null ? { start_offset: $('song-start').value, end_offset: $('song-end').value } : {};
-      if (lyrics.trim()) patch.lyrics = lyrics;
-      if (Object.keys(patch).length) await api('PATCH', `${base()}/studio/songs/${id}`, patch);
-      toast('Song added. Tick reels on the Board to make them with it.');
+    // One save at a time: a second press while an upload runs must not upload the file again.
+    if (saving) return;
+    saving = true;
+    try {
+      const lyrics = $('song-lyrics').value;
+      if (editing.id) {
+        await api('PATCH', `${base()}/studio/songs/${editing.id}`, { name: $('song-name').value, start_offset: $('song-start').value, end_offset: $('song-end').value, volume: $('song-volume').value, lyrics });
+        toast('Song saved. Videos already made keep the old version.');
+      } else {
+        const file = $('song-file').files[0];
+        if (!file) return;
+        const end = endValue();
+        if (end != null) {
+          const length = await fileLength(file);
+          const problem = length == null ? '' : partProblem(Number($('song-start').value) || 0, end, length);
+          if (problem) throw new Error(problem);
+        }
+        const id = await addSongFile(file, { name: $('song-name').value, start: $('song-start').value, volume: $('song-volume').value });
+        // From here on the song exists: a save that fails (a bad End, a failed cut) is retried as a plain save, never a second upload.
+        editing = { id };
+        await loadStudio();
+        // The end is set after the upload, when the song's length is known to the server.
+        const patch = end != null ? { start_offset: $('song-start').value, end_offset: $('song-end').value } : {};
+        if (lyrics.trim()) patch.lyrics = lyrics;
+        if (Object.keys(patch).length) await api('PATCH', `${base()}/studio/songs/${id}`, patch);
+        toast('Song added. Tick reels on the Board to make them with it.');
+      }
+      showSongForm(false);
+      await refresh();
+    } finally {
+      saving = false;
     }
-    showSongForm(false);
-    await refresh();
   }));
   root.addEventListener('input', (e) => {
     if (e.target.id === 'song-start' || e.target.id === 'song-end') paintFormLength();
@@ -336,6 +385,7 @@ function wire(root) {
     if (d.deleteSong) {
       if (!confirmClick(t, 'Delete song and its videos?', 'Delete', 4000)) return;
       await api('DELETE', `${base()}/studio/songs/${d.deleteSong}`);
+      if (playingKey === `list-${d.deleteSong}`) stopPlaying();
       toast('Song deleted.');
       return refresh();
     }
