@@ -174,7 +174,9 @@ function fileLength(file) {
   return new Promise((resolve) => {
     const audio = new Audio();
     const url = URL.createObjectURL(file);
+    const timer = setTimeout(() => done(null), 5000); // a file this browser cannot read in time: the server decides
     const done = (value) => {
+      clearTimeout(timer);
       URL.revokeObjectURL(url);
       resolve(value);
     };
@@ -316,13 +318,14 @@ function wire(root) {
       const lyrics = $('song-lyrics').value;
       if (editing.id) {
         await api('PATCH', `${base()}/studio/songs/${editing.id}`, { name: $('song-name').value, start_offset: $('song-start').value, end_offset: $('song-end').value, volume: $('song-volume').value, lyrics });
-        toast('Song saved. Videos already made keep the old version.');
+        toast('Song saved.');
       } else {
         const file = $('song-file').files[0];
         if (!file) return;
         const end = endValue();
         if (end != null) {
-          const length = await fileLength(file);
+          // Only a WAV's length is exact here; a compressed file (a VBR MP3 can read short) is left to the server's probe.
+          const length = /\.wav$/i.test(file.name) ? await fileLength(file) : null;
           const problem = length == null ? '' : partProblem(Number($('song-start').value) || 0, end, length);
           if (problem) throw new Error(problem);
         }

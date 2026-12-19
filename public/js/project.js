@@ -4,10 +4,9 @@ import { $, esc } from './util.js';
 import { S, hasStep } from './state.js';
 import { mountBoard, paintBoard } from './board.js';
 import { mountFlow } from './flow-editor.js';
-import { mountAssets, paintAssets, stopPreview } from './assets.js';
+import { mountAssets, paintAssets } from './assets.js';
 
 export function mountProject(root, sub) {
-  stopPreview(); // a song playing on the Assets page stops when another page is shown
   const P = S.P;
   const base = `#/p/${P.id}`;
   const tabs = [['', 'Board'], ['/flow', 'Flow'], ...(hasStep('make', P) || sub === 'assets' ? [['/assets', 'Assets']] : [])];

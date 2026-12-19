@@ -11,13 +11,14 @@ import { mountHome, paintHome } from './home.js';
 import { mountAccounts, paintLogin } from './accounts.js';
 import { mountSteps } from './steps-page.js';
 import { mountProject, repaintProject } from './project.js';
-import { addSongFile } from './assets.js';
+import { addSongFile, stopPreview } from './assets.js';
 
 let view = { name: 'home' }; // the screen on screen: { name, pid, which }
 let token = 0; // a screen that finished loading after the user moved on is dropped
 
 async function route() {
   const mine = ++token;
+  stopPreview(); // a song playing from the Assets page stops when any other screen is shown
   const parts = (location.hash || '#/').replace(/^#\/?/, '').split('/').filter(Boolean);
   // A board tab asked for from Home is for that project only: any other screen drops it.
   if (S.goTab && !(parts[0] === 'p' && Number(parts[1]) === S.goTab.pid)) S.goTab = null;

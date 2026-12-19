@@ -629,8 +629,7 @@ class Studio {
     this.db
       .q(`UPDATE songs SET name=?, start_offset=?, end_offset=?, slice_file=?, volume=?, lyrics=?, rev=rev+${affectsVideo ? 1 : 0}, updated_at=? WHERE id=?`)
       .run(next.name, next.start_offset, next.end_offset, slice, next.volume, next.lyrics, now(), id);
-    // A running render of this song read the old file: it is stopped, and the old slice goes after it is stopped.
-    if (affectsVideo && this.current && this.current.kind === 'render' && this.current.songId === id) this.cancelFor({ songId: id });
+    // A running render keeps going: it checks the song's revision before it saves, and discards its video if it changed.
     if (song.slice_file && song.slice_file !== slice) fs.rmSync(inside(this.dataDir, song.slice_file), { force: true });
     this.changed();
   }
