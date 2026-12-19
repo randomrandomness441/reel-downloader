@@ -428,8 +428,8 @@ rebuildPosts.rebuild = true;
 /**
  * Migration 15: a post that went out outlives the made video it was of. When a song or a reel goes, its made
  * videos go, but a `done` or `unknown` post stays as a record with render_id cleared; the file and song name it
- * went out with are kept on the row. Waiting posts (scheduled, queued, posting) are removed by the code that
- * removes the video, before the video goes; the CHECK below makes any that were missed fail loudly, not orphan.
+ * went out with are kept on the row. Waiting and failed posts (scheduled, queued, failed) are removed by the code that
+ * removes the video, before the video goes; a posting one refuses the removal. The CHECK below makes any that were missed fail loudly, not orphan.
  * Deleting an account still removes its posts. Deleting a project removes its posts.
  */
 function keepPostHistory(db) {
@@ -587,6 +587,9 @@ function toProjects(db) {
   }
 }
 
+/** The posts that are history: they went out (or may have). They stay on record once their video is gone. SQL list of statuses. */
+const HISTORY = "('done','unknown')";
+
 function openDb(file, { upTo = null } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
@@ -647,4 +650,4 @@ function tx(db, fn) {
   }
 }
 
-module.exports = { openDb, tx };
+module.exports = { openDb, tx, HISTORY };

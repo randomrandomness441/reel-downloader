@@ -17,7 +17,7 @@ const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { openDb, tx } = require('./db');
+const { openDb, tx, HISTORY } = require('./db');
 const media = require('./media');
 
 const VIDEO_EXT = /\.(mp4|mov|webm|mkv)$/i;
@@ -42,14 +42,35 @@ function inside(root, rel) {
   return abs;
 }
 
-/**
- * Removes the waiting posts (scheduled, queued) of videos that are about to go, in the same step as the videos. `where` is
- * a condition on posts. A post going out right now is not removed (its record would be lost): the removal is refused.
- * Finished posts are not touched here: the database keeps them on record (migration 15).
- */
-function dropWaitingPosts(db, where, args) {
+/** Refuses (before anything is changed) when a post of these videos is going out right now: its record would be lost. `where` is a condition on posts. */
+function refuseIfPosting(db, where, args) {
   if (db.q(`SELECT 1 FROM posts WHERE status='posting' AND (${where})`).get(...args)) throw new UserError('A post of this video is going out right now. Try again when it has gone out.');
-  db.q(`DELETE FROM posts WHERE status IN ('scheduled','queued') AND (${where})`).run(...args);
+}
+
+/** Waiting and failed posts of these videos go in the same step as the videos: they are not history and cannot outlive them. */
+function dropNotHistory(db, where, args) {
+  db.q(`DELETE FROM posts WHERE status IN ('scheduled','queued','failed') AND (${where})`).run(...args);
+}
+
+/**
+ * Finished posts of these videos stay on record once their videos are gone. Two finished posts of one reel to one account
+ * (made with two songs, before the guard against it) would collide on record: the earliest is kept, the others are removed.
+ */
+function keepOneHistory(db, where, args) {
+  const rows = db.q(`SELECT id, project_id, code, account_id FROM posts WHERE status IN ${HISTORY} AND render_id IS NOT NULL AND clip IS NULL AND (${where}) ORDER BY created_at, id`).all(...args);
+  const kept = new Set();
+  for (const r of rows) {
+    const key = `${r.project_id}|${r.code}|${r.account_id}`;
+    const onRecord = db.q(`SELECT 1 FROM posts WHERE render_id IS NULL AND clip IS NULL AND status IN ${HISTORY} AND project_id=? AND code=? AND account_id=?`).get(r.project_id, r.code, r.account_id);
+    if (onRecord || kept.has(key)) db.q('DELETE FROM posts WHERE id=?').run(r.id);
+    else kept.add(key);
+  }
+}
+
+/** Removes the waiting posts of videos that are about to go, in the same step as the videos (refused while one is going out). */
+function dropWaitingPosts(db, where, args) {
+  refuseIfPosting(db, where, args);
+  dropNotHistory(db, where, args);
 }
 
 class Studio {
@@ -271,7 +292,9 @@ class Studio {
         db.q("UPDATE reels SET stage='missing', error='the video file is gone from downloads/', updated_at=? WHERE id=?").run(now(), row.id);
         // The waiting posts of these renders go with them; one going out right now keeps its render (it is not dropped).
         const gone = "SELECT id FROM renders WHERE reel_id=? AND status IN ('pending','skipped','failed') AND id NOT IN (SELECT render_id FROM posts WHERE status='posting' AND render_id IS NOT NULL)";
-        db.q(`DELETE FROM posts WHERE status IN ('scheduled','queued') AND render_id IN (${gone})`).run(row.id);
+        const where = `render_id IN (${gone})`;
+        keepOneHistory(db, where, [row.id]);
+        dropNotHistory(db, where, [row.id]);
         db.q(`DELETE FROM renders WHERE id IN (${gone})`).run(row.id);
       });
       this.changed();
@@ -427,12 +450,18 @@ class Studio {
   /** Throws away the edited videos of one made video: their rows (and any scheduled posts of them), then their files. */
   dropVariants(renderId) {
     const rows = this.db.q('SELECT id, file FROM variants WHERE render_id=?').all(renderId);
-    tx(this.db, () => {
-      for (const v of rows) {
-        this.db.q("DELETE FROM posts WHERE variant_id=? AND status IN ('scheduled','queued')").run(v.id);
-        this.db.q('DELETE FROM variants WHERE id=?').run(v.id);
-      }
-    });
+    try {
+      tx(this.db, () => {
+        for (const v of rows) {
+          dropWaitingPosts(this.db, 'variant_id=?', [v.id]);
+          this.db.q('DELETE FROM variants WHERE id=?').run(v.id);
+        }
+      });
+    } catch (err) {
+      // A post of one of these is going out right now: nothing is removed; the edited videos stay until the next making.
+      if (!(err instanceof UserError)) throw err;
+      return;
+    }
     for (const v of rows) fs.rmSync(inside(this.outputDir, v.file), { force: true });
   }
 
@@ -563,13 +592,17 @@ class Studio {
   deleteSong(id) {
     const song = this.db.q('SELECT * FROM songs WHERE id=?').get(id);
     if (!song) return;
+    // Refused before anything is cancelled: a post going out right now keeps the song and its running render.
+    const where = 'render_id IN (SELECT id FROM renders WHERE song_id=?)';
+    refuseIfPosting(this.db, where, [id]);
     this.cancelFor({ songId: id });
     const outputs = this.db.q('SELECT output FROM renders WHERE song_id=? AND output IS NOT NULL').all(id);
     const edited = this.db.q('SELECT v.file FROM variants v JOIN renders r ON r.id=v.render_id WHERE r.song_id=?').all(id);
-    // The song's made videos and their edited videos go with it (cascade). Their waiting posts go in the same step; finished
-    // posts stay on record, with the file and song name they went out with (migration 15), so the history survives.
+    // The song's made videos and their edited videos go with it (cascade). Waiting and failed posts go in the same step;
+    // finished posts stay on record, with the file and song name they went out with (migration 15), so the history survives.
     tx(this.db, () => {
-      dropWaitingPosts(this.db, 'render_id IN (SELECT id FROM renders WHERE song_id=?)', [id]);
+      keepOneHistory(this.db, where, [id]);
+      dropNotHistory(this.db, where, [id]);
       this.db.q('DELETE FROM songs WHERE id=?').run(id);
     });
     for (const o of outputs) fs.rmSync(inside(this.outputDir, o.output), { force: true });

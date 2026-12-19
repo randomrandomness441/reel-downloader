@@ -142,24 +142,20 @@ function coverage(studio, job, accounts) {
 const LIVE = "(media_code IS NOT NULL OR status IN ('scheduled','queued','posting','unknown'))";
 
 /**
- * Has a finished video of this reel gone to this account, from a made video that has since been removed (a song
- * deleted, or the reel made again with another song)? Its post is kept without its render, so it is found by reel.
- * The same reel is not posted to one account twice that way.
+ * Has this reel, in any of its videos (made with any song, edited or a clip), gone to this account, or been promised it?
+ * The same reel is never posted to one account twice; a finished post stays on record after its video is removed, so
+ * it still counts.
  */
-const detached = (db, item, account) =>
-  Boolean(db.q("SELECT 1 FROM posts WHERE render_id IS NULL AND clip IS NULL AND project_id=? AND code=? AND account_id=? AND status IN ('done','unknown')").get(item.projectId, item.code, account.id));
+const reelTaken = (db, item, account) => Boolean(db.q(`SELECT 1 FROM posts WHERE project_id=? AND code=? AND account_id=? AND ${LIVE}`).get(item.projectId, item.code, account.id));
 
-/** Has any video made from this item's render gone, or been promised, to this account? (The same video is never posted twice to one account.) */
+/** Has any video made from this item's render gone, or been promised, to this account? */
 function renderTaken(db, item, account) {
-  if (!item.renderId) return false;
-  return Boolean(db.q(`SELECT 1 FROM posts WHERE render_id=? AND account_id=? AND ${LIVE}`).get(item.renderId, account.id)) || detached(db, item, account);
+  return item.renderId ? reelTaken(db, item, account) : false;
 }
 
 /** Has this item already gone, or been promised, to this account? */
 function promised(db, item, account) {
-  if (item.variantId) return Boolean(db.q(`SELECT 1 FROM posts WHERE variant_id=? AND account_id=? AND ${LIVE}`).get(item.variantId, account.id)) || detached(db, item, account);
-  if (item.renderId) return Boolean(db.q(`SELECT 1 FROM posts WHERE render_id=? AND account_id=? AND variant_id IS NULL AND ${LIVE}`).get(item.renderId, account.id)) || detached(db, item, account);
-  return Boolean(db.q(`SELECT 1 FROM posts WHERE clip IS NOT NULL AND project_id=? AND code=? AND account_id=? AND ${LIVE}`).get(item.projectId, item.code, account.id));
+  return reelTaken(db, item, account);
 }
 
 /**
@@ -167,7 +163,7 @@ function promised(db, item, account) {
  * order), so batches stay even and a restart changes nothing.
  */
 function assign(db, items, accounts) {
-  const counts = new Map(accounts.map((a) => [a.id, db.q("SELECT COUNT(*) AS n FROM posts WHERE account_id=? AND (media_code IS NOT NULL OR status IN ('scheduled','queued','posting','unknown'))").get(a.id).n]));
+  const counts = new Map(accounts.map((a) => [a.id, db.q(`SELECT COUNT(*) AS n FROM posts WHERE account_id=? AND ${LIVE}`).get(a.id).n]));
   const jobs = [];
   const skipped = [];
   for (const item of items) {
@@ -371,9 +367,9 @@ function publishState(studio, projectId = null) {
          ORDER BY r.finished_at DESC LIMIT 200`,
       )
       .all(projectId, projectId),
-    // Posted per reel code, over every post of the project (the list below is only the latest 50): the same count the Board and Home show.
+    // Accounts a reel has been posted to, keyed `project_id|code`, over every post of the project (the list below is only the latest 50).
     posted: Object.fromEntries(
-      db.q('SELECT code, COUNT(*) AS n FROM posts WHERE media_code IS NOT NULL AND (? IS NULL OR project_id = ?) GROUP BY code').all(projectId, projectId).map((r) => [r.code, r.n]),
+      db.q('SELECT project_id, code, COUNT(DISTINCT account_id) AS n FROM posts WHERE media_code IS NOT NULL AND (? IS NULL OR project_id = ?) GROUP BY project_id, code').all(projectId, projectId).map((r) => [`${r.project_id}|${r.code}`, r.n]),
     ),
     // A post keeps its file and song name, so one whose made video was removed still says what it was.
     posts: db
@@ -401,9 +397,11 @@ function recover(db) {
   return failed + unknown;
 }/** A person has looked at Instagram: a post that was `unknown` went out (it counts as posted) or did not (it may be tried again). */
 function settle(db, id, posted) {
-  const row = db.q("SELECT id FROM posts WHERE id=? AND status='unknown'").get(Number(id));
+  const row = db.q("SELECT id, render_id, clip FROM posts WHERE id=? AND status='unknown'").get(Number(id));
   if (!row) throw new UserError('That post is not waiting to be checked.');
   if (posted) db.q("UPDATE posts SET status='done', media_code=?, error=NULL WHERE id=?").run(`checked-${row.id}`, row.id);
+  // A post whose video is gone is only a record: when it did not go out, the record goes (it is not failed, which needs a video).
+  else if (row.render_id == null && row.clip == null) db.q('DELETE FROM posts WHERE id=?').run(row.id);
   else db.q("UPDATE posts SET status='failed', error='Checked on Instagram: it was not posted.' WHERE id=?").run(row.id);
 }
 

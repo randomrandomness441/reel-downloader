@@ -78,7 +78,7 @@ export function reconcile(grid, items) {
 /** The pills a card may carry for what posting did with it. `done` is the server's count of this reel's posts that went out (the same count Home shows). */
 function postPill(P, code) {
   const posts = P.pub.posts.filter((p) => p.code === code);
-  const done = (P.pub.posted || {})[code] || 0;
+  const done = (P.pub.posted || {})[`${P.project.id}|${code}`] || 0;
   const everyone = P.pub.accounts.length > 0 && done >= P.pub.accounts.length;
   const waiting = posts.filter((p) => p.status === 'scheduled').sort((a, b) => a.due_at - b.due_at)[0];
   if (waiting) return { html: `<span class="pill live" title="@${esc(waiting.username)}">${esc(new Date(waiting.due_at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}</span>`, done, everyone };
