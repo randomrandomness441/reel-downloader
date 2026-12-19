@@ -409,7 +409,7 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, outputDir =
     }
     if (what === 'songs' && Number.isInteger(num)) {
       if (m === 'PATCH') {
-        studio.updateSong(num, await readBody(req));
+        await studio.updateSong(num, await readBody(req));
         return json(res, 200, { ok: true });
       }
       if (m === 'DELETE') {

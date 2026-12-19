@@ -13,6 +13,7 @@ const STATUS = { pending: ['waiting', 'dim'], rendering: ['making', 'live'], ski
 export function mountAssets(root) {
   host = root;
   editing = null;
+  stopPlaying();
   root.innerHTML = `
     <section class="box">
       <div class="row"><b class="grow">Songs</b><button class="primary" data-show-form>Add song</button></div>
@@ -21,8 +22,12 @@ export function mountAssets(root) {
       <form id="song-form" class="fields" hidden>
         <label class="wide">Audio file <span class="hint">mp3, wav, m4a, aac, flac, ogg</span><input id="song-file" type="file" accept=".mp3,.wav,.m4a,.aac,.flac,.ogg,audio/*"></label>
         <label>Name <input id="song-name" type="text" placeholder="e.g. Rihaayi, first 40 seconds"></label>
-        <label>Start at <span class="hint">seconds into the song</span> <input id="song-start" type="number" min="0" step="0.1" value="0"></label>
         <label>Volume <span class="hint">1 is as recorded</span> <input id="song-volume" type="number" min="0.05" max="4" step="0.05" value="1"></label>
+        <div class="wide" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+          <label>Start at <span class="hint">seconds into the song</span> <input id="song-start" type="number" min="0" step="0.1" value="0"></label>
+          <label>End at <span class="hint">seconds; empty = to the end</span> <input id="song-end" type="number" min="0" step="0.1" placeholder="to the end"></label>
+        </div>
+        <div class="wide row"><button type="button" class="quiet" id="song-play" data-play="form" title="Plays only the part between Start and End, as typed">Play</button><span id="song-used" class="hint"></span><span id="song-remade" class="hint"></span></div>
         <label class="wide">Lyrics <span class="hint">optional. A line may start with its time in the song, like [00:31.20]</span>
           <textarea id="song-lyrics" rows="5" placeholder="[00:31.20] first line&#10;[00:35.80] second line"></textarea>
         </label>
@@ -66,16 +71,125 @@ function paintSongs() {
         const mine = st.renders.filter((r) => r.song_id === s.id);
         const n = (status) => mine.filter((r) => r.status === status).length;
         const making = n('pending') + n('rendering');
-        const facts = [`${secs(s.duration)} long`, `${n('done')} made`, making ? `${making} being made` : '', n('skipped') ? `${n('skipped')} too long` : '', n('failed') ? `${n('failed')} failed` : ''].filter(Boolean);
+        // A song cut to a part says which part: the videos use only that.
+        const part = s.end_offset != null ? `part ${secs(s.start_offset)} to ${secs(s.end_offset)}` : '';
+        const facts = [part || `${secs(s.duration)} long`, `${n('done')} made`, making ? `${making} being made` : '', n('skipped') ? `${n('skipped')} too long` : '', n('failed') ? `${n('failed')} failed` : ''].filter(Boolean);
         return `<div data-id="${s.id}">
           <input class="pick" type="radio" name="song" ${song && song.id === s.id ? 'checked' : ''} title="Show this song's finished videos">
           <span class="name">${esc(s.name)}<small>${facts.join(' · ')}</small></span>
+          <button class="quiet" data-play="list-${s.id}" title="Play only the part from Start to End">${playingKey === `list-${s.id}` ? 'Stop' : 'Play'}</button>
           <button class="quiet" data-edit="${s.id}">Edit</button>
           <button class="quiet" data-again-song="${s.id}" title="Make every video of this song again, with other random photos">Make all again</button>
           <button class="quiet" data-delete-song="${s.id}">Delete</button>
         </div>`;
       })
       .join('') || '<p class="hint" style="padding:14px 0">No song yet.</p>';
+}
+
+/* ---------- playing a part ---------- */
+
+// One player for the page, so one song plays at a time. The preview is the raw part of the file: the volume
+// and the +6 dB bass boost are applied only in the finished video.
+let player = null;
+let playingKey = null; // 'list-<id>' or 'form' while something plays
+let stopAt = null; // seconds into the file where this preview ends, or null for the end of the file
+
+const mediaUrl = (rel) => `/studio/media/songs/${encodeURIComponent(String(rel).split('/').pop())}`;
+
+function stopPlaying() {
+  if (player) {
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+  }
+  playingKey = null;
+  stopAt = null;
+  paintPlayButtons();
+}
+
+function paintPlayButtons() {
+  if (!host) return;
+  host.querySelectorAll('[data-play]').forEach((b) => (b.textContent = b.dataset.play === playingKey ? 'Stop' : 'Play'));
+}
+
+/** Plays `src` from its own start to `end` (seconds in the file), or to its end. A second press on the same button stops it. */
+function playPart(key, src, end = null) {
+  if (playingKey === key) return stopPlaying();
+  if (!player) {
+    player = new Audio();
+    player.addEventListener('timeupdate', () => {
+      if (stopAt != null && player.currentTime >= stopAt) stopPlaying();
+    });
+    player.addEventListener('ended', stopPlaying);
+  }
+  stopAt = end;
+  playingKey = key;
+  player.src = src;
+  player.play().catch(() => {
+    if (playingKey === key) stopPlaying();
+  });
+  paintPlayButtons();
+}
+
+/** What a song's Play button plays: its slice when it has one, else the original from Start (with a media fragment to End). */
+function previewOf(song) {
+  if (song.slice_file) return { src: mediaUrl(song.slice_file), end: null };
+  const end = song.end_offset ?? null;
+  return { src: `${mediaUrl(song.file)}#t=${song.start_offset}${end != null ? `,${end}` : ''}`, end };
+}
+
+/** The same checks the server makes on a save, so a wrong Start or End is said before the save. */
+function partProblem(start, end, length) {
+  if (!Number.isFinite(start) || start < 0 || start >= length) return `Start must be inside the song (0 to ${length.toFixed(1)} s).`;
+  if (!Number.isFinite(end)) return 'End must be a number of seconds.';
+  if (end > length) return `End cannot be later than the song's length (${length.toFixed(1)} s).`;
+  if (end < start + 1) return 'End must be at least 1 s later than Start.';
+  return '';
+}
+
+/** The End field as a number, or null when it is empty (to the end of the song). */
+const endValue = () => ($('song-end').value.trim() === '' ? null : Number($('song-end').value));
+
+/** The song being edited, from the last state, or null for a new one. */
+const editingSong = () => (editing && editing.id ? S.P.st.songs.find((s) => s.id === editing.id) : null);
+
+/** Shows what the typed Start and End make: its length, or why they cannot be saved. */
+function paintFormLength() {
+  const song = editingSong();
+  const start = Number($('song-start').value) || 0;
+  const end = endValue();
+  const problem = end == null || !song ? '' : partProblem(start, end, song.duration);
+  let used = '';
+  if (problem) used = problem;
+  else if (end != null) used = `Uses ${(end - start).toFixed(1)} s`;
+  else if (song) used = `Uses ${(song.duration - start).toFixed(1)} s, to the end of the song`;
+  $('song-used').textContent = used;
+  $('song-used').className = problem ? 'hint bad' : 'hint';
+  // The videos that a save makes again: every one of this song that was not skipped.
+  const changed = song && !problem && (start !== song.start_offset || end !== (song.end_offset ?? null));
+  const remade = changed ? S.P.st.renders.filter((r) => r.song_id === song.id && r.status !== 'skipped').length : 0;
+  $('song-remade').textContent = remade ? `Saving makes ${remade} video${remade === 1 ? '' : 's'} again.` : '';
+}
+
+/** Plays the form's Start and End as typed, from the original file (the slice may not match them yet). */
+function playForm() {
+  const song = editingSong();
+  if (!song) return;
+  const start = Number($('song-start').value) || 0;
+  const end = endValue();
+  const problem = end == null ? '' : partProblem(start, end, song.duration);
+  if (problem) return toast(problem, true);
+  playPart('form', `${mediaUrl(song.file)}#t=${start}${end != null ? `,${end}` : ''}`, end);
+}
+
+function playSong(key) {
+  if (playingKey === key) return stopPlaying();
+  if (key === 'form') return playForm();
+  const song = S.P.st.songs.find((s) => s.id === Number(key.slice('list-'.length)));
+  if (song) {
+    const p = previewOf(song);
+    playPart(key, p.src, p.end);
+  }
 }
 
 function paintPipeline() {
@@ -112,6 +226,7 @@ function paintPipeline() {
 
 /** Shows the add-or-edit form, or the list of songs. */
 function showSongForm(on, song = null) {
+  stopPlaying();
   editing = on ? (song ? { id: song.id } : {}) : null;
   $('songs').hidden = on;
   $('song-form').hidden = !on;
@@ -120,9 +235,12 @@ function showSongForm(on, song = null) {
   $('song-file').closest('label').hidden = Boolean(song);
   $('song-name').value = song ? song.name : '';
   $('song-start').value = song ? song.start_offset : 0;
+  $('song-end').value = song && song.end_offset != null ? song.end_offset : '';
+  $('song-play').hidden = !song;
   $('song-volume').value = song ? song.volume : 1;
   $('song-lyrics').value = song ? song.lyrics : '';
   $('song-form').querySelector('[type=submit]').textContent = song ? 'Save' : 'Add song';
+  paintFormLength();
   if (!on) paintSongs();
 }
 
@@ -160,18 +278,24 @@ function wire(root) {
     e.preventDefault();
     const lyrics = $('song-lyrics').value;
     if (editing.id) {
-      await api('PATCH', `${base()}/studio/songs/${editing.id}`, { name: $('song-name').value, start_offset: $('song-start').value, volume: $('song-volume').value, lyrics });
+      await api('PATCH', `${base()}/studio/songs/${editing.id}`, { name: $('song-name').value, start_offset: $('song-start').value, end_offset: $('song-end').value, volume: $('song-volume').value, lyrics });
       toast('Song saved. Its videos will be made again.');
     } else {
       const file = $('song-file').files[0];
       if (!file) return;
       const id = await addSongFile(file, { name: $('song-name').value, start: $('song-start').value, volume: $('song-volume').value });
-      if (lyrics.trim()) await api('PATCH', `${base()}/studio/songs/${id}`, { lyrics });
+      // The end is set after the upload, when the song's length is known to the server.
+      const patch = endValue() != null ? { start_offset: $('song-start').value, end_offset: $('song-end').value } : {};
+      if (lyrics.trim()) patch.lyrics = lyrics;
+      if (Object.keys(patch).length) await api('PATCH', `${base()}/studio/songs/${id}`, patch);
       toast('Song added. Tick reels on the Board to make them with it.');
     }
     showSongForm(false);
     await refresh();
   }));
+  root.addEventListener('input', (e) => {
+    if (e.target.id === 'song-start' || e.target.id === 'song-end') paintFormLength();
+  });
   root.addEventListener('change', act(async (e) => {
     if (e.target.id === 'photo-files') {
       const files = e.target.files;
@@ -200,6 +324,7 @@ function wire(root) {
     const t = e.target.closest('button');
     if (!t) return;
     const d = t.dataset;
+    if (d.play) return playSong(d.play);
     if ('showForm' in d) return showSongForm(true);
     if ('hideForm' in d) return showSongForm(false);
     if (d.edit) return showSongForm(true, S.P.st.songs.find((s) => s.id === Number(d.edit)));
