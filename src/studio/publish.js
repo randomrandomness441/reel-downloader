@@ -256,6 +256,7 @@ function send(studio, jobs, caption, { poster, cooldownMs = COOLDOWN_MS, openBro
       db.q("UPDATE posts SET status='posting' WHERE id=?").run(j.postId);
       studio.changed?.();
       let browser = null;
+      let shotPage = null;
       let result = null;
       let failure = null;
       try {
@@ -264,6 +265,7 @@ function send(studio, jobs, caption, { poster, cooldownMs = COOLDOWN_MS, openBro
           browser = open1(path.join(dataDir, j.account.profileDir));
           metrics.hit(db, who, 'window_open', 1, j.item.projectId);
           const page = await browser.open();
+          shotPage = page;
           if (!(await browser.isLoggedIn().catch(() => false))) {
             throw new UserError(`${who} is not signed in any more. Remove the account and add it again.`);
           }
@@ -273,6 +275,16 @@ function send(studio, jobs, caption, { poster, cooldownMs = COOLDOWN_MS, openBro
         }
       } catch (err) {
         failure = err;
+        // What Instagram was showing when it failed, so the reason can be seen and not guessed.
+        if (shotPage) {
+          try {
+            const dir = path.join(dataDir, 'failures');
+            fs.mkdirSync(dir, { recursive: true });
+            const file = path.join(dir, `post-${j.postId}-${j.account.username}.png`);
+            await shotPage.screenshot({ path: file, timeout: 8000 });
+            failure.message = `${failure.message} (screenshot: data/failures/${path.basename(file)})`;
+          } catch {}
+        }
       } finally {
         if (browser) await browser.close().catch(() => {});
       }
