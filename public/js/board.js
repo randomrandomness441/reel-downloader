@@ -6,7 +6,7 @@
  */
 
 import { $, esc, api, act, count, fieldHtml, readFields, toast, confirmClick } from './util.js';
-import { S, stepOf, currentSong, flowOf, hasStep, setStatus, loadPublish } from './state.js';
+import { S, stepOf, currentSong, flowOf, hasStep, setStatus, loadPublish, loadStudio } from './state.js';
 import { reconcile, cardFor, togglePlay, stopPlaying, paintProgress, playing } from './cards.js';
 
 const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -161,7 +161,7 @@ function sourcePanel(P, { inst, step }) {
   const running = P.search && step.lane === 'browser';
   if (primary && primary.type === 'text') {
     return `<form class="find" data-source="${esc(inst.key)}">
-      <input type="text" data-key="${esc(primary.key)}" value="${esc(inst.config[primary.key])}" placeholder="${esc(step.id === 'find' ? 'Find reels by hashtag, like aura or kobe' : primary.label)}" autocomplete="off" spellcheck="false">
+      <span class="field"><input type="text" data-key="${esc(primary.key)}" value="${esc(inst.config[primary.key])}" placeholder="${esc(step.id === 'find' ? 'Find reels by hashtag, like aura or kobe' : primary.label)}" autocomplete="off" spellcheck="false"><button class="clear" type="button" data-clear-search aria-label="Clear the search box" title="Clear the search box">×</button></span>
       <button class="primary" type="submit" ${running ? 'hidden' : ''}>${esc(cap(step.label))}</button>
       <button class="quiet" type="button" data-stop-search ${running ? '' : 'hidden'}>Stop</button>
       ${rest.length ? `<details class="more"><summary>Settings</summary><div class="fields">${rest.map((f) => fieldHtml(f, inst.config[f.key])).join('')}</div></details>` : ''}
@@ -179,6 +179,7 @@ function sourcePanel(P, { inst, step }) {
 export function mountBoard(root) {
   root.innerHTML = `
     <div id="sources"></div>
+    <p id="found-note" class="hint" hidden></p>
     <nav id="tabs" class="tabs" aria-label="Steps"></nav>
     <nav id="tags" class="tags" aria-label="Styles" hidden></nav>
     <section class="pane">
@@ -243,7 +244,22 @@ function wire(root) {
   wired = root;
   root.addEventListener('click', act(async (e) => {
     const P = S.P;
-    if (e.target.closest('.save')) return; // Save does its own thing
+    if (e.target.closest('.save')) return; // Download does its own thing
+    const clear = e.target.closest('[data-clear-search]');
+    if (clear) {
+      // The × empties the search box and puts the cursor in it; the words already searched stay where they are.
+      const box = clear.closest('form').querySelector('input[type=text]');
+      box.value = '';
+      return box.focus();
+    }
+    const retry = e.target.closest('[data-retry]');
+    if (retry) return retryCard(retry, retry.closest('.card'));
+    const hide = e.target.closest('[data-hide]');
+    if (hide) {
+      // Hide turns the reel away (it can be looked at under Turned away); nothing is deleted, so no second press.
+      const card = hide.closest('.card');
+      return review('ignore', card.dataset.code, undefined, card.dataset.key);
+    }
     const tagButton = e.target.closest('button[data-tag]');
     if (tagButton) {
       P.tag = tagButton.dataset.tag;
@@ -291,7 +307,7 @@ function wire(root) {
     if (rv && rv.dataset.review === 'ignore' && !rv.dataset.armed) {
       // Throwing a video away deletes its file: the first press asks, the second (within 3 seconds) does it.
       rv.dataset.armed = '1';
-      rv.textContent = 'Throw away?';
+      rv.textContent = 'Delete video?';
       rv.classList.add('armed');
       setTimeout(() => {
         if (!rv.isConnected) return;
@@ -327,6 +343,19 @@ function wire(root) {
     const config = readFields(form, step.config);
     await run(inst.key, [], config);
   }));
+}
+
+/** Retry: a failed video is made again; a found reel whose download failed is downloaded again. */
+async function retryCard(button, card) {
+  const P = S.P;
+  if (button.dataset.render) {
+    await api('POST', `/api/p/${P.id}/studio/renders/${button.dataset.render}/retry`);
+    await loadStudio(P);
+    return paintBoard();
+  }
+  const tab = model.tabs.find((t) => t.key === P.tab);
+  if (!tab || !tab.inst) return;
+  return run(tab.inst.key, [card.dataset.code]);
 }
 
 /** One reel, looked at: Send (it goes on, and posts), Ignore (turned away), Re-edit (the next style and quote). */
@@ -557,6 +586,14 @@ export function paintBoard() {
   if (!wired || !S.P) return;
   const P = S.P;
   build(P);
+  // A button on Home asked for a tab: it opens there, with the finished reels in it ticked for the next press.
+  if (S.goTab && S.goTab.pid === P.id) {
+    const wanted = S.goTab.tab;
+    S.goTab = null;
+    P.tab = wanted;
+    P.follow = null;
+    for (const item of model.by.get(wanted) || []) if (item.s && P.st.renders.some((r) => r.reel_id === item.s.id && r.status === 'done')) P.selected.add(item.code);
+  }
   let front = frontTab(P);
   // After a press, the board goes where the reels went: when none of them are left here, to the tab holding most.
   if (P.follow && P.follow.size) {
@@ -598,6 +635,10 @@ export function paintBoard() {
   // the row of style tags, when this tab holds edited videos of more than one style
   const here = model.by.get(front) || [];
   const styles = tagsOf(here, tab);
+  // On the found tab: which searches the reels came from, and that a new search adds to them.
+  const note = $('found-note');
+  note.hidden = !isFound(tab) || !here.length;
+  note.textContent = `Showing ${count(here.length, 'reel')}${styles.length ? ` from: ${styles.join(', ')}` : ''}. New searches are added to these; Clear results starts fresh.`;
   if (P.tag && !styles.includes(P.tag)) P.tag = '';
   const all = here;
   const pretty = (r) => (isFound(tab) ? `#${r}` : r);
