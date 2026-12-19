@@ -56,33 +56,19 @@ const END = {
 const STYLES = { ...RECIPES, end: END };
 
 /** Closing lines: short and strong. Ours too, so nothing is misattributed. */
-const END_BANK = [
-  'Discipline is the loudest flex.',
-  'Walk like the work is already done.',
-  'Greatness is built where nobody is clapping.',
-  "Legends don't chase. They become the standard.",
-  'Do it so well they cannot look away.',
-  'Make it look easy. They never saw the years.',
-  'Your silence scares them more than your words.',
-  'Stay hungry. Stay humble. Stay unbothered.',
-];
+/** Real lines by real people (src/studio/quote-bank.json, each with who said it and where it was checked). The screen shows the line only. */
+const bank = require('./quote-bank.json');
+const END_BANK = bank.closing.map((q) => q.text);
+/** A random line from `list` that is not in `used` and not in `avoid`; when every line is used, any not in `avoid`. */
+function pickFresh(list, used, avoid) {
+  const free = list.filter((t) => !avoid.has(t));
+  const fresh = free.filter((t) => !used.has(t));
+  const from = fresh.length ? fresh : free.length ? free : list;
+  return from[Math.floor(Math.random() * from.length)];
+}
 const wordsIn = (text) => text.split(/\s+/).filter(Boolean).length;
 
-/** Lines that fit any reel of the aura / mindset kind. Nobody's words but ours, so nothing is misattributed. */
-const BANK = [
-  "Aura isn't loud. It walks in and the room goes quiet.",
-  'Nobody saw the work. Everybody saw the aura.',
-  'Silence is the loudest answer.',
-  'Stay calm. Let the results do the talking.',
-  "Real ones don't announce. They arrive.",
-  'Pressure is a privilege. Walk in like you earned it.',
-  'Hard work is silent. Success makes the noise.',
-  'Some people are born with it. Some people build it.',
-  "Don't explain yourself. Let the aura speak.",
-  'Confidence is quiet. Insecurity is loud.',
-  'Make them wonder how you stay so calm.',
-  'Be so good the doubt goes quiet.',
-];
+const BANK = bank.quotes.map((q) => q.text);
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
@@ -188,6 +174,9 @@ async function apply(ctx, codes, { again = false, only = null, text: chosenText 
   if (!quotes.length && !typedText) throw new UserError('Add at least one quote.');
   const { db, dataDir, outputDir } = ctx.studio;
   const redo = only ? new Set(only.map(Number)) : null;
+  // What this project has already put on its videos: new lines are drawn from the rest.
+  const usedQuotes = new Set(db.q('SELECT quote FROM variants WHERE project_id = ?').all(ctx.pid).map((v) => v.quote));
+  const usedEnds = new Set(db.q('SELECT end_quote FROM variants WHERE project_id = ? AND end_quote IS NOT NULL').all(ctx.pid).map((v) => v.end_quote));
   const pass = [];
   const reject = [];
   let browser = null;
@@ -212,18 +201,18 @@ async function apply(ctx, codes, { again = false, only = null, text: chosenText 
             const current = row && fs.existsSync(path.join(outputDir, row.file)) && fs.statSync(target.file).mtimeMs <= row.at + 50;
             if (row && current && !again && !redo) continue; // already edited, and the video has not been made again since
             const n = row ? row.n : 0;
-            // The words: typed in, or the next from the list; each style gets its own line.
-            let pick = (seed + n + k) % Math.max(1, quotes.length);
-            // Never the line this reel's other style already uses, whatever the counts are.
+            // The words: typed in, or a line nobody in this project has used yet (the list is used up before any line comes round again).
+            // Never the line this reel's other style already uses.
             const others = new Set([...have.values()].filter((v) => v.recipe !== recipeId).map((v) => v.quote));
-            for (let tries = 0; !typedText && others.has(quotes[pick]) && tries < quotes.length; tries += 1) pick = (pick + 1) % quotes.length;
-            const text = typedText || quotes[pick];
+            const text = typedText || pickFresh(quotes, usedQuotes, others);
+            usedQuotes.add(text);
             let closing = null;
             let usedEnd = null;
             if (target.after && (typedEnd || endQuotes.length)) {
               const room = (t) => wordsIn(t) * END.step + 1.2 <= target.after.seconds - 0.25;
               const pool = typedEnd ? [typedEnd] : endQuotes.filter(room);
-              const endText = typedEnd || (pool.length ? pool[(seed + n + k + 3) % pool.length] : null);
+              const endText = typedEnd || (pool.length ? pickFresh(pool, usedEnds, new Set()) : null);
+              if (endText && !typedEnd) usedEnds.add(endText);
               if (typedEnd && !room(typedEnd)) throw new UserError(`The closing quote is too long for the ${target.after.seconds.toFixed(0)} seconds after the reel ends.`);
               if (endText) {
                 browser = browser || (await require('playwright').chromium.launch({ channel: 'chrome', chromiumSandbox: true, headless: true }));

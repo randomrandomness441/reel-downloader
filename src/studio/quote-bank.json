@@ -1,0 +1,636 @@
+{
+ "quotes": [
+  {
+   "text": "The major reason for setting goals is to compel you to become the person it takes to achieve them.",
+   "who": "Jim Rohn",
+   "source": "Jim Rohn, 7 Strategies for Wealth and Happiness (archive.org text)"
+  },
+  {
+   "text": "The reward of a thing well done is to have done it.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Emerson, Essays Second Series (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Independence is for the very few; it is a privilege of the strong.",
+   "who": "Friedrich Nietzsche",
+   "source": "Beyond Good and Evil (1886) - via Wikiquote (Friedrich_Nietzsche); cites: Chapter II, aphorism 29, tr. Walter Kaufmann"
+  },
+  {
+   "text": "Research your own experience; absorb what is useful, reject what is useless and add what is essentially your own.",
+   "who": "Bruce Lee",
+   "source": "Striking Thoughts (2000) - via Wikiquote (Bruce_Lee); cites: p. 176"
+  },
+  {
+   "text": "I can control my thoughts as necessary; then how can I be troubled?",
+   "who": "Marcus Aurelius",
+   "source": "Book VII - via Wikiquote (Marcus_Aurelius); cites: VII, 2"
+  },
+  {
+   "text": "What I must do is all that concerns me, not what the people think.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Emerson, Essays First Series (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "The man who views the world at 50 the same as he did at 20 has wasted 30 years of his life.",
+   "who": "Muhammad Ali",
+   "source": "Quotes - via Wikiquote (Muhammad_Ali); cites: Interview in Playboy magazine (November 1975)"
+  },
+  {
+   "text": "It is not light that is needed, but fire.",
+   "who": "Frederick Douglass",
+   "source": "What to the Slave is the Fourth of July? (1852) - via Wikiquote (Frederick_Douglass)"
+  },
+  {
+   "text": "You can't drift your way to a better life.",
+   "who": "Jim Rohn",
+   "source": "Jim Rohn, 7 Strategies for Wealth and Happiness (archive.org text)"
+  },
+  {
+   "text": "Nothing great was ever achieved without enthusiasm.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Emerson, Essays First Series (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "No carelessness in your actions. No confusion in your words. No imprecision in your thoughts.",
+   "who": "Marcus Aurelius",
+   "source": "Book VIII - via Wikiquote (Marcus_Aurelius); cites: Be not careless in deeds, nor confused in words, nor rambling in thought.  VIII, 51"
+  },
+  {
+   "text": "I prefer to be true to myself, even at the hazard of incurring the ridicule of others.",
+   "who": "Frederick Douglass",
+   "source": "Narrative of the Life of Frederick Douglass, An American Slave (1845) - via Wikiquote (Frederick_Douglass); cites: Ch. 5"
+  },
+  {
+   "text": "A leader is a dealer in hope.",
+   "who": "Napoleon",
+   "source": "Napoleon : In His Own Words (1916) - via Wikiquote (Napoleon)"
+  },
+  {
+   "text": "No matter how high your bar is, raise it.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "Play long-term games with long-term people.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "To be great is to be misunderstood.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Emerson, Essays First Series (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Escape competition through authenticity.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "The ancestor of every action is a thought.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Emerson, Essays First Series (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "It's not what happens but rather what you and I do about it that matters.",
+   "who": "Jim Rohn",
+   "source": "Jim Rohn, 7 Strategies for Wealth and Happiness (archive.org text)"
+  },
+  {
+   "text": "If Ali says a mosquito can pull a plow, don't ask how. Hitch him up.",
+   "who": "Muhammad Ali",
+   "source": "Quotes - via Wikiquote (Muhammad_Ali); cites: As quoted in \"Muhammad Ali\" by George Plimpton in \"[http://www.time.com/time/time100/heroes/profile/ali01.html"
+  },
+  {
+   "text": "Far better it is to dare mighty things, to win glorious triumphs, even though checkered by failure.",
+   "who": "Theodore Roosevelt",
+   "source": "The Strenuous Life - via Wikiquote (Theodore_Roosevelt)"
+  },
+  {
+   "text": "Never proclaim yourself a philosopher, nor make much talk among the ignorant about your principles, but show them by actions.",
+   "who": "Epictetus",
+   "source": "Enchiridion, trans. Higginson (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Why not? With my way of thinking, you always shoot for the top.",
+   "who": "Arnold Schwarzenegger",
+   "source": "2000s - via Wikiquote (Arnold_Schwarzenegger); cites: On 60 Minutes, when asked whether he favors amending the U.S. Constitution to allow naturalized citizens (such"
+  },
+  {
+   "text": "That which Fortune has not given, she cannot take away.",
+   "who": "Seneca",
+   "source": "Letter LIX: On Pleasure and Joy - via Wikiquote (Seneca_the_Younger)"
+  },
+  {
+   "text": "The butterfly counts not months but moments, and has time enough.",
+   "who": "Rabindranath Tagore",
+   "source": "Quotes - via Wikiquote (Rabindranath_Tagore)"
+  },
+  {
+   "text": "Trust thyself: every heart vibrates to that iron string.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Emerson, Essays First Series (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "If there is no struggle, there is no progress.",
+   "who": "Frederick Douglass",
+   "source": "West India Emancipation (1857) - via Wikiquote (Frederick_Douglass)"
+  },
+  {
+   "text": "If you know the enemy and know yourself, you need not fear the result of a hundred battles.",
+   "who": "Sun Tzu",
+   "source": "The Art of War, trans. Giles (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Lay hold of today's task, and you will not need to depend so much upon tomorrow's. While we are postponing, life speeds by.",
+   "who": "Seneca",
+   "source": "Letter I: On Saving Time - via Wikiquote (Seneca_the_Younger)"
+  },
+  {
+   "text": "Be a hero. Always say, \"I have no fear.\" Tell this to everyone—\"Have no fear.\"",
+   "who": "Swami Vivekananda",
+   "source": "Pearls of Wisdom - via Wikiquote (Swami_Vivekananda)"
+  },
+  {
+   "text": "Never give in—never, never, never, never.",
+   "who": "Winston Churchill",
+   "source": "1941 - via Wikiquote (Winston_Churchill); cites: Speech given at Harrow School, Harrow, England, October 29, 1941. Quoted in Churchill by Himself (2008), ed. L"
+  },
+  {
+   "text": "If there is one critical ingredient for your successful quest for both wealth and happiness, it is discipline.",
+   "who": "Jim Rohn",
+   "source": "Jim Rohn, 7 Strategies for Wealth and Happiness (archive.org text)"
+  },
+  {
+   "text": "Learn to work harder on yourself than you do on your job.",
+   "who": "Jim Rohn",
+   "source": "Jim Rohn, 7 Strategies for Wealth and Happiness (archive.org text)"
+  },
+  {
+   "text": "Therefore, my dear Lucilius, begin at once to live, and count each separate day as a separate life.",
+   "who": "Seneca",
+   "source": "Letter CI: On the Futility of Planning Ahead - via Wikiquote (Seneca_the_Younger)"
+  },
+  {
+   "text": "If you're willing to bleed a little every day, you may win big later.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "Knowing others is intelligence; knowing yourself is true wisdom. Mastering others is strength; mastering yourself is true power.",
+   "who": "Lao Tzu",
+   "source": "Chapter 33 - via Wikiquote (Laozi); cites: interpreted by Stephen Mitchell (1992)  Variant translation by Lin Yutang: \"He who knows others is learned; he"
+  },
+  {
+   "text": "Use only that which works, and take it from any place you can find it.",
+   "who": "Bruce Lee",
+   "source": "Quotes - via Wikiquote (Bruce_Lee); cites: As quoted in Bruce Lee: Fighting Spirit (1994) by Bruce Thomas (1994), p. 44"
+  },
+  {
+   "text": "To be like the rock that the waves keep crashing over. It stands unmoved and the raging of the sea falls still around it.",
+   "who": "Marcus Aurelius",
+   "source": "Book IV - via Wikiquote (Marcus_Aurelius); cites: IV, 49"
+  },
+  {
+   "text": "Be mostly silent, or speak merely what is needful, and in few words.",
+   "who": "Epictetus",
+   "source": "Enchiridion, trans. Higginson (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Character is higher than intellect.",
+   "who": "Ralph Waldo Emerson",
+   "source": "The American Scholar (1837) - via Wikiquote (Ralph_Waldo_Emerson); cites: par. 27"
+  },
+  {
+   "text": "What you HABITUALLY THINK largely determines what you will ultimately become.",
+   "who": "Bruce Lee",
+   "source": "Striking Thoughts (2000) - via Wikiquote (Bruce_Lee); cites: p. 120; This probably derives from a Rosicrucian proverb, \"As you think, so shall you become\", which is itself"
+  },
+  {
+   "text": "Disturbance comes only from within—from our own perceptions.",
+   "who": "Marcus Aurelius",
+   "source": "Book IV - via Wikiquote (Marcus_Aurelius); cites: IV, 4"
+  },
+  {
+   "text": "Supreme excellence consists in breaking the enemy's resistance without fighting.",
+   "who": "Sun Tzu",
+   "source": "The Art of War, trans. Giles (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Anything you have to do, get it done. Why wait? You're not getting any younger.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "What is great in man is that he is a bridge and not a goal.",
+   "who": "Friedrich Nietzsche",
+   "source": "Thus Spoke Zarathustra (1883) - via Wikiquote (Friedrich_Nietzsche); cites: Prologue, § 4, tr. Thomas Common"
+  },
+  {
+   "text": "Negotiations are won by whoever cares less.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "You can be unconquerable if you enter into no combat in which it is not in your own power to conquer.",
+   "who": "Epictetus",
+   "source": "Enchiridion, trans. Higginson (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Insist on yourself; never imitate.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Emerson, Essays First Series (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "I've failed over and over and over again in my life. And that is why I succeed.",
+   "who": "Michael Jordan",
+   "source": "Quotes - via Wikiquote (Michael_Jordan); cites: As quoted in Nike Culture : The Sign of the Swoosh (1998), by Robert Goldman and Stephen Papson, p. 49"
+  },
+  {
+   "text": "A calm mind, a fit body and a house full of love must be earned.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "All becoming and growing—all that guarantees a future—involves pain.",
+   "who": "Friedrich Nietzsche",
+   "source": "Twilight of the Idols (1889) - via Wikiquote (Friedrich_Nietzsche); cites: “What I owe to the ancients,” § 10.4"
+  },
+  {
+   "text": "External things are not the problem. It's your assessment of them. Which you can erase right now.",
+   "who": "Marcus Aurelius",
+   "source": "Book VIII - via Wikiquote (Marcus_Aurelius); cites: VIII, 47"
+  },
+  {
+   "text": "The price of greatness is responsibility.",
+   "who": "Winston Churchill",
+   "source": "1943 - via Wikiquote (Winston_Churchill)"
+  },
+  {
+   "text": "The good fighters of old first put themselves beyond the possibility of defeat.",
+   "who": "Sun Tzu",
+   "source": "The Art of War, trans. Giles (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Self-trust is the first secret of success.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Bartlett's Familiar Quotations, 10th ed. (1919) - via Wikiquote (Ralph_Waldo_Emerson); cites: Success"
+  },
+  {
+   "text": "Choose not to be harmed—and you won't feel harmed. Don't feel harmed—and you haven't been.",
+   "who": "Marcus Aurelius",
+   "source": "Book IV - via Wikiquote (Marcus_Aurelius); cites: IV, 7"
+  },
+  {
+   "text": "Determine that the thing can and shall be done, and then we shall find the way.",
+   "who": "Abraham Lincoln",
+   "source": "1840s - via Wikiquote (Abraham_Lincoln); cites: Speech in the House of Representatives (20 June 1848)"
+  },
+  {
+   "text": "Men are disturbed not by things, but by the views which they take of things.",
+   "who": "Epictetus",
+   "source": "Enchiridion, trans. Higginson (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Whoso would be a man, must be a nonconformist.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Emerson, Essays First Series (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "That which does not kill me, makes me stronger.",
+   "who": "Friedrich Nietzsche",
+   "source": "Nietzsche, Twilight of the Idols (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "It's a lack of faith that makes people afraid of meeting challenges, and I believe in myself.",
+   "who": "Muhammad Ali",
+   "source": "Quotes - via Wikiquote (Muhammad_Ali); cites: As quoted in 101 Best Ways to Get Ahead (2004), edited by Michael E. Angier and Sarah Pond, p. 59"
+  },
+  {
+   "text": "Always bear in mind that your own resolution to succeed is more important than any other one thing.",
+   "who": "Abraham Lincoln",
+   "source": "1850s - via Wikiquote (Abraham_Lincoln); cites: Letter to Isham Reavis (5 November 1855)"
+  },
+  {
+   "text": "If you would not have a man flinch when the crisis comes, train him before it comes.",
+   "who": "Seneca",
+   "source": "Letter XVIII: On Festivals and Fasting - via Wikiquote (Seneca_the_Younger)"
+  },
+  {
+   "text": "Of all that is written, I love only what a man has written with his own blood.",
+   "who": "Friedrich Nietzsche",
+   "source": "Thus Spoke Zarathustra (1883) - via Wikiquote (Friedrich_Nietzsche); cites: Part I, Chapter 7"
+  },
+  {
+   "text": "I can accept failure. Everyone fails at something. But I can't accept not trying.",
+   "who": "Michael Jordan",
+   "source": "Quotes - via Wikiquote (Michael_Jordan); cites: Jordan, Michael. I Can't Accept Not Trying : Michael Jordan on the Pursuit of Excellence. San Francisco, CA: H"
+  },
+  {
+   "text": "He who knows that enough is enough will always have enough.",
+   "who": "Lao Tzu",
+   "source": "Chapter 46 - via Wikiquote (Laozi)"
+  },
+  {
+   "text": "I'm not the greatest; I'm the double greatest. Not only do I knock 'em out, I pick the round.",
+   "who": "Muhammad Ali",
+   "source": "Quotes - via Wikiquote (Muhammad_Ali); cites: As quoted in \"Ali's Quotes,\" BBC Sport: Boxing (17 January 2007)"
+  },
+  {
+   "text": "He who knows does not speak; he who speaks does not know.",
+   "who": "Lao Tzu",
+   "source": "Chapter 56 - via Wikiquote (Laozi)"
+  },
+  {
+   "text": "The roots below the earth claim no rewards for making the branches fruitful.",
+   "who": "Rabindranath Tagore",
+   "source": "Stray Birds (1916) - via Wikiquote (Rabindranath_Tagore); cites: 134"
+  },
+  {
+   "text": "Take up an idea, devote yourself to it, struggle on in patience, and the sun will rise for you.",
+   "who": "Swami Vivekananda",
+   "source": "Pearls of Wisdom - via Wikiquote (Swami_Vivekananda)"
+  },
+  {
+   "text": "Don't partner with cynics and pessimists; their beliefs are self-fulfilling.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "The credit belongs to the man who is actually in the arena.",
+   "who": "Theodore Roosevelt",
+   "source": "Citizenship in a Republic (1910) - via Wikiquote (Theodore_Roosevelt)"
+  },
+  {
+   "text": "A foolish consistency is the hobgoblin of little minds.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Quotes - via Wikiquote (Ralph_Waldo_Emerson); cites: Self-Reliance (1841)  [https://www.bartleby.com/lit-hub/familiar-quotations/6279-ralph-waldo-emerson-1803-1882"
+  },
+  {
+   "text": "People who can fail in public have a lot of power.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "Limits, like fears, are often just an illusion.",
+   "who": "Michael Jordan",
+   "source": "Quotes - via Wikiquote (Michael_Jordan); cites: [http://www.youtube.com/watch?v=nf3PYecdgjE&NR=1 Hall of Fame induction address, 2009]"
+  },
+  {
+   "text": "Learn to sell, learn to build. If you can do both, you will be unstoppable.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "Nothing is at last sacred but the integrity of your own mind.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Emerson, Essays First Series (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Everything has two handles: one by which it may be borne, another by which it cannot.",
+   "who": "Epictetus",
+   "source": "Enchiridion, trans. Higginson (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "He who fights with monsters should be careful lest he thereby become a monster.",
+   "who": "Friedrich Nietzsche",
+   "source": "Nietzsche, Beyond Good and Evil (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "One must still have chaos in one, to give birth to a dancing star.",
+   "who": "Friedrich Nietzsche",
+   "source": "Thus Spoke Zarathustra (1883) - via Wikiquote (Friedrich_Nietzsche); cites: Prologue, § 5"
+  },
+  {
+   "text": "Courage is resistance to fear, mastery of fear -- not absence of fear.",
+   "who": "Mark Twain",
+   "source": "g102.txt (Gutenberg full text)"
+  },
+  {
+   "text": "Impatience with actions, patience with results.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "The thing done avails, and not what is said about it. An original sentence, a step forward, is worth more than all the censures.",
+   "who": "Ralph Waldo Emerson",
+   "source": "English Traits (1856) - via Wikiquote (Ralph_Waldo_Emerson); cites: First Visit to England"
+  },
+  {
+   "text": "Our strength grows out of our weakness.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Emerson, Essays First Series (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Lack of discipline inevitably leads to failure.",
+   "who": "Jim Rohn",
+   "source": "Jim Rohn, 7 Strategies for Wealth and Happiness (archive.org text)"
+  },
+  {
+   "text": "The things you think about determine the quality of your mind. Your soul takes on the color of your thoughts.",
+   "who": "Marcus Aurelius",
+   "source": "Book V - via Wikiquote (Marcus_Aurelius); cites: The soul becomes dyed with the colour of its thoughts.  V, 16"
+  },
+  {
+   "text": "Inspiration is perishable. When you have inspiration, act on it right then and there.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "Courage is rightly esteemed the first of human qualities, because, as has been said, it is the quality which guarantees all others.",
+   "who": "Winston Churchill",
+   "source": "1930-1935 Wilderness Years - via Wikiquote (Winston_Churchill); cites: In an article published in “Collier’s” magazine about King Alfonso XIII of Spain on 27 June 1931. Source: 1931"
+  },
+  {
+   "text": "No matter what anyone says or does, my task is to be good.",
+   "who": "Marcus Aurelius",
+   "source": "Book VII - via Wikiquote (Marcus_Aurelius); cites: VII, 15"
+  },
+  {
+   "text": "All the powers in the universe are already ours. It is we who have put our hands before our eyes and cry that it is dark.",
+   "who": "Swami Vivekananda",
+   "source": "Pearls of Wisdom - via Wikiquote (Swami_Vivekananda)"
+  },
+  {
+   "text": "Always do right. This will gratify some people and astonish the rest.",
+   "who": "Mark Twain",
+   "source": "Quotes - via Wikiquote (Mark_Twain); cites: To the Young People's Society, Greenpoint Presbyterian Church, Brooklyn (16 February 1901)"
+  },
+  {
+   "text": "Whenever you find yourself on the side of the majority, it is time to pause and reflect.",
+   "who": "Mark Twain",
+   "source": "Papers of the Adam Family (1939) - via Wikiquote (Mark_Twain); cites: Mark Twain (2016). “The Wit and Wisdom of Mark Twain”, p.97, Chartwell"
+  },
+  {
+   "text": "Give me few men and women who are pure and selfless and I shall shake the world.",
+   "who": "Swami Vivekananda",
+   "source": "Pearls of Wisdom - via Wikiquote (Swami_Vivekananda)"
+  },
+  {
+   "text": "I hated every minute of it. But I said to myself, 'Suffer now, and live the rest of your life as a champion'.",
+   "who": "Muhammad Ali",
+   "source": "Quotes - via Wikiquote (Muhammad_Ali); cites: On training, as quoted by Pete Axthelm and Peter Bonventre in \"Ali: Born Again!,\" Newsweek (25 September 1978)"
+  },
+  {
+   "text": "No change of circumstances can repair a defect of character.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Emerson, Essays Second Series (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "He will win who knows when to fight and when not to fight.",
+   "who": "Sun Tzu",
+   "source": "The Art of War, trans. Giles (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Integrity is what someone does, despite what they say they do.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "What a man does, that he has.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Emerson, Essays First Series (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Night's darkness is a bag that bursts with the gold of the dawn.",
+   "who": "Rabindranath Tagore",
+   "source": "Stray Birds (1916) - via Wikiquote (Rabindranath_Tagore); cites: 213"
+  },
+  {
+   "text": "Let your plans be dark and impenetrable as night, and when you move, fall like a thunderbolt.",
+   "who": "Sun Tzu",
+   "source": "The Art of War, trans. Giles (Gutenberg) (Gutenberg full text)"
+  }
+ ],
+ "closing": [
+  {
+   "text": "Prove your words by your deeds.",
+   "who": "Seneca",
+   "source": "Letter XX: On practicing what you preach - via Wikiquote (Seneca_the_Younger)"
+  },
+  {
+   "text": "Strength is Life, Weakness is death.",
+   "who": "Swami Vivekananda",
+   "source": "Pearls of Wisdom - via Wikiquote (Swami_Vivekananda)"
+  },
+  {
+   "text": "Discipline attracts opportunity.",
+   "who": "Jim Rohn",
+   "source": "Jim Rohn, 7 Strategies for Wealth and Happiness (archive.org text)"
+  },
+  {
+   "text": "Exercise, therefore, what is in your power.",
+   "who": "Epictetus",
+   "source": "Enchiridion, trans. Higginson (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Do not look back upon what has been done. Go ahead!",
+   "who": "Swami Vivekananda",
+   "source": "Pearls of Wisdom - via Wikiquote (Swami_Vivekananda)"
+  },
+  {
+   "text": "Arise, awake and stop not till the goal is reached.",
+   "who": "Swami Vivekananda",
+   "source": "Pearls of Wisdom - via Wikiquote (Swami_Vivekananda)"
+  },
+  {
+   "text": "Nothing happens to anyone that he can't endure.",
+   "who": "Marcus Aurelius",
+   "source": "Book V - via Wikiquote (Marcus_Aurelius); cites: Nothing happens to anybody which he is not fitted by nature to bear.  Οὐδὲν οὐδενὶ συμβαίνει ὃ οὐχὶ ἐκεῖνο πέφ"
+  },
+  {
+   "text": "Always do what you are afraid to do.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Emerson, Essays First Series (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "You have to dream before your dreams can come true.",
+   "who": "A. P. J. Abdul Kalam",
+   "source": "Wings of Fire - via Wikiquote (A._P._J._Abdul_Kalam); cites: p. 112"
+  },
+  {
+   "text": "Do the thing, and you shall have the power.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Emerson, Essays First Series (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Become the best in the world at what you do.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "I do what is mine to do; the rest doesn't disturb me.",
+   "who": "Marcus Aurelius",
+   "source": "Book VI - via Wikiquote (Marcus_Aurelius); cites: VI, 22"
+  },
+  {
+   "text": "Nobody can compete with you on being you.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "Nothing can bring you peace but yourself.",
+   "who": "Ralph Waldo Emerson",
+   "source": "Emerson, Essays First Series (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "Your life will change only when you change.",
+   "who": "Jim Rohn",
+   "source": "Jim Rohn, 7 Strategies for Wealth and Happiness (archive.org text)"
+  },
+  {
+   "text": "Build your character so opportunity finds you.",
+   "who": "Naval Ravikant",
+   "source": "Naval Ravikant, How to Get Rich (nav.al/rich)"
+  },
+  {
+   "text": "Don't wish it were easier, wish you were better.",
+   "who": "Jim Rohn",
+   "source": "Jim Rohn, 7 Strategies for Wealth and Happiness (archive.org text)"
+  },
+  {
+   "text": "Waste no more time arguing what a good man should be. Be one.",
+   "who": "Marcus Aurelius",
+   "source": "Book X - via Wikiquote (Marcus_Aurelius); cites: Μηκέθ᾽ ὅλως περὶ τοῦ οἷόν τινα εἶναι τὸν ἀγαθὸν ἄνδρα διαλέγεσθαι, ἀλλὰ εἶναι τοιοῦτον.  X, 16"
+  },
+  {
+   "text": "Make at least one definite move daily toward your goal.",
+   "who": "Bruce Lee",
+   "source": "Jeet Kune Do (1997) - via Wikiquote (Bruce_Lee); cites: Part 6 \"Beyond System — The Ultimate Source of Jeet Kune Do\""
+  },
+  {
+   "text": "Whatever cannot obey itself, is commanded.",
+   "who": "Friedrich Nietzsche",
+   "source": "Nietzsche, Thus Spake Zarathustra (Gutenberg) (Gutenberg full text)"
+  },
+  {
+   "text": "I prefer to be true to myself.",
+   "who": "Frederick Douglass",
+   "source": "Narrative of the Life of Frederick Douglass, An American Slave (1845) - via Wikiquote (Frederick_Douglass); cites: Ch. 5"
+  },
+  {
+   "text": "If he fails, at least fails while daring greatly.",
+   "who": "Theodore Roosevelt",
+   "source": "Citizenship in a Republic (1910) - via Wikiquote (Theodore_Roosevelt)"
+  },
+  {
+   "text": "I am a slow walker, but I never walk back.",
+   "who": "Abraham Lincoln",
+   "source": "1860s - via Wikiquote (Abraham_Lincoln); cites: Likely spurious quote, UNVERIFIED ATTRIBUTE - Quoted in The Lexington Observer & Reporter (16 June 1864)"
+  },
+  {
+   "text": "I am not bound to win, but I am bound to be true.",
+   "who": "Abraham Lincoln",
+   "source": "Posthumous attributions - via Wikiquote (Abraham_Lincoln); cites: Reported as an inscription quoting Lincoln in an English college in The Baptist Teacher for Sunday-school Work"
+  },
+  {
+   "text": "Whatever can happen at any time can happen today.",
+   "who": "Seneca",
+   "source": "Letter LXIII - via Wikiquote (Seneca_the_Younger)"
+  },
+  {
+   "text": "It is not the critic who counts.",
+   "who": "Theodore Roosevelt",
+   "source": "Citizenship in a Republic (1910) - via Wikiquote (Theodore_Roosevelt)"
+  }
+ ]
+}
