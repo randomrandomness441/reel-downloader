@@ -628,9 +628,12 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, outputDir =
           }
           const code = String(body.code || '');
           const where = engine.position(pid)[code];
-          if (!where) return json(res, 400, { error: 'That reel is not in this project.' });
-          if (!gate) return json(res, 400, { error: 'This project has no Approve step.' });
-          if (!engine.reject(pid, gate.key, [code], 'Ignored by you').length) return json(res, 400, { error: 'That reel was already sent on.' });
+          // A found reel whose download failed has no runs yet: it is turned away at the step that brings it in.
+          const found = !where && store.get(code) ? project.flow.find((item) => item.step === 'download') : null;
+          if (!where && !found) return json(res, 400, { error: 'That reel is not in this project.' });
+          const at = found || gate;
+          if (!at) return json(res, 400, { error: 'This project has no Approve step.' });
+          if (!engine.reject(pid, at.key, [code], 'Ignored by you').length) return json(res, 400, { error: 'That reel was already sent on.' });
           return json(res, 200, state());
         }
         if (body.action === 'edit') {

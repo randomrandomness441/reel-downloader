@@ -19,6 +19,8 @@ let token = 0; // a screen that finished loading after the user moved on is drop
 async function route() {
   const mine = ++token;
   const parts = (location.hash || '#/').replace(/^#\/?/, '').split('/').filter(Boolean);
+  // A board tab asked for from Home is for that project only: any other screen drops it.
+  if (S.goTab && !(parts[0] === 'p' && Number(parts[1]) === S.goTab.pid)) S.goTab = null;
   const main = $('view');
   window.scrollTo(0, 0);
   if (parts[0] === 'p' && Number(parts[1])) {

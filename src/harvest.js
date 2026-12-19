@@ -256,7 +256,8 @@ function domScan() {
       }
     }
     const image = tile.querySelector('img');
-    const thumb = (video && video.getAttribute('poster')) || (image && (image.currentSrc || image.src)) || null;
+    // The poster property is the address resolved against the page (the raw attribute can be relative, and would then point at this app).
+    const thumb = (video && video.poster) || (image && (image.currentSrc || image.src)) || null;
     out.push({ code: m[2], kind: m[1] === 'reel' ? 'reel' : 'video', countText, thumb: thumb || null, videoUrl });
   }
   return out;

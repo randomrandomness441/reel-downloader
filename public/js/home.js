@@ -21,23 +21,31 @@ const kinds = (flow) =>
     .map(({ step, gate }) => `<span class="chip ${gate === 'auto' ? 'auto' : ''}" title="${gate === 'auto' ? 'starts by itself' : 'you start it'}">${esc(stepOf(step).label)}</span>`)
     .join('<i>›</i>');
 
-/** The one thing this project is waiting for you to do. */
+/** The steps whose reels a person edits: the board's Downloaded tab is the first of them in the flow. */
+const EDIT_STEPS = ['validate', 'trim', 'make', 'quote'];
+
+/** The one thing this project is waiting for you to do, and the board tab that shows it when there is one. */
 function nextAction(p) {
-  if (p.busy.search) return 'Searching…';
-  if (p.busy.download) return 'Downloading…';
+  if (p.busy.search) return { text: 'Searching…' };
+  if (p.busy.download) return { text: 'Downloading…' };
   const n = (count, one, many) => `${count} ${count === 1 ? one : many}`;
-  if (p.unsure) return `Check ${n(p.unsure, 'post', 'posts')} on Instagram`;
-  if (p.toPost) return `${n(p.toPost, 'edited video', 'edited videos')} to review and post`;
-  if (p.toEdit) return `${n(p.toEdit, 'reel', 'reels')} ready to edit`;
-  if (p.saved) return 'All caught up';
-  return p.found ? 'Pick reels to download' : 'Find reels';
+  if (p.unsure) return { text: `Check ${n(p.unsure, 'post', 'posts')} on Instagram` };
+  if (p.toPost) return { text: `${n(p.toPost, 'edited video', 'edited videos')} to review and post` };
+  if (p.toEdit) return { text: `${n(p.toEdit, 'reel', 'reels')} ready to edit`, tab: (p.flow.find((inst) => EDIT_STEPS.includes(inst.step)) || {}).key };
+  if (p.saved) return { text: 'All caught up' };
+  return { text: p.found ? 'Pick reels to download' : 'Find reels' };
 }
 
 function projectCard(p) {
   const num = (n, label) => (n ? `<span><b>${n}</b> ${label}</span>` : '');
+  const next = nextAction(p);
+  // With a board tab to show, the line is a button that opens it (a button, not a link: the card is a link itself).
+  const line = next.tab
+    ? `<p class="next"><button type="button" class="go" data-go-tab="${esc(next.tab)}">${esc(next.text)} <span aria-hidden="true">›</span></button></p>`
+    : `<p class="next ${p.unsure ? 'bad' : ''}">${esc(next.text)}</p>`;
   return `<a class="pcard" href="#/p/${p.id}" data-project="${p.id}">
     <h3>${esc(p.name)}</h3>
-    <p class="next ${p.unsure ? 'bad' : ''}">${esc(nextAction(p))}</p>
+    ${line}
     <div class="nums">
       <span><b>${p.found}</b> found</span><span><b>${p.saved}</b> saved</span>
       ${num(p.finished, 'made')}${num(p.scheduled, 'scheduled')}${num(p.posted, 'posted')}${num(p.rejected, 'turned away')}
@@ -87,6 +95,14 @@ export async function mountHome(root) {
 `;
   root.addEventListener('click', act(async (e) => {
     if (e.target.closest('#new-project')) openNewProject();
+    const target = e.target.closest('[data-go-tab]');
+    if (target) {
+      // The button sits inside the card's link: this press goes to the board's tab instead of the card's default.
+      e.preventDefault();
+      const pid = Number(target.closest('.pcard').dataset.project);
+      S.goTab = { pid, tab: target.dataset.goTab }; // the board opens this tab, with its finished reels ticked
+      return go(`#/p/${pid}`);
+    }
   }));
   await paintHome();
 }

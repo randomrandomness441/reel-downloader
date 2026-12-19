@@ -10,6 +10,7 @@ export const S = {
   loggedIn: null,
   accounts: [], // the posting accounts, shared by every project
   P: null, // the project on screen
+  goTab: null, // a board tab to open first, from a button on Home: { pid, tab }
   status: { text: 'Ready.', level: 'info', at: 0 },
 };
 
