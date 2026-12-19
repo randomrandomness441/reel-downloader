@@ -111,6 +111,7 @@ class Projects {
       for (const r of rows('SELECT r.output AS f FROM renders r JOIN reels re ON re.id=r.reel_id WHERE re.project_id=? AND r.output IS NOT NULL')) moves.push([this.outputDir, r.f, 'output']);
       for (const r of rows('SELECT file AS f FROM variants WHERE project_id=?')) moves.push([this.outputDir, r.f, 'output']);
       for (const r of rows('SELECT file AS f FROM songs WHERE project_id=?')) moves.push([this.dataDir, r.f, 'data']);
+      for (const r of rows('SELECT slice_file AS f FROM songs WHERE project_id=? AND slice_file IS NOT NULL')) moves.push([this.dataDir, r.f, 'data']);
       for (const r of rows('SELECT file AS f FROM photos WHERE project_id=?')) moves.push([this.dataDir, r.f, 'data']);
       if (project.id === FIRST) for (const r of rows('SELECT source AS f FROM reels WHERE project_id=?')) moves.push([this.root, r.f, 'downloads']);
     }

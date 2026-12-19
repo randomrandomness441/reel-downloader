@@ -95,7 +95,7 @@ const ffmpeg = (args, opts) => run('ffmpeg', ['-hide_banner', '-nostdin', '-y', 
 async function probe(file, opts) {
   const { out } = await run(
     'ffprobe',
-    ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,duration,width,height:stream_side_data=rotation', '-of', 'json', file],
+    ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,duration,width,height:stream_side_data=rotation', '-of', 'json', file],
     opts,
   );
   const info = JSON.parse(out);
@@ -113,6 +113,7 @@ async function probe(file, opts) {
     audio: audio ? num(audio.duration) : null,
     hasVideo: Boolean(video),
     hasAudio: Boolean(audio),
+    acodec: audio ? audio.codec_name || null : null,
     width,
     height,
   };
@@ -233,6 +234,36 @@ function scheduleLyrics(text, startOffset, from, to) {
     for (let i = 0; i < n; i += 1) out.push({ a: from + i * slot, b: from + (i + 1) * slot - 0.1, text: plain[i] });
   }
   return out;
+}
+
+/* ---------- the part of a song (End at) ---------- */
+
+// A slice keeps its song's format when it can: WAV, MP3 and M4A. Any other format is saved as WAV.
+const KEEP_EXT = new Set(['.wav', '.mp3', '.m4a']);
+
+/** The extension a song's slice is saved with. */
+const sliceExt = (ext) => (KEEP_EXT.has(ext.toLowerCase()) ? ext.toLowerCase() : '.wav');
+
+/**
+ * Cuts seconds [start, end] of a song into `dest`; the source is only read. How it is cut:
+ *   MP3, M4A in and out   copied (-c copy). The cut lands on a frame, about 25 ms; no re-encoding.
+ *   WAV in and out        written again as the same PCM format. Copying WAV cuts on 16 KB packets (about 40 ms
+ *                         out), so the samples are rewritten instead: the cut is exact and nothing is lossy.
+ *   anything else         decoded once and written as WAV.
+ * Checks the length that came out.
+ */
+async function cutSong(source, dest, { start, end }, opts) {
+  const ext = path.extname(source).toLowerCase();
+  const same = path.extname(dest).toLowerCase() === ext;
+  let codec;
+  if (same && (ext === '.mp3' || ext === '.m4a')) codec = ['-c:a', 'copy'];
+  else if (same && ext === '.wav') {
+    const { acodec } = await probe(source, opts);
+    codec = ['-c:a', acodec && acodec.startsWith('pcm_') ? acodec : 'pcm_s16le'];
+  } else codec = ['-c:a', 'pcm_s16le'];
+  await ffmpeg(['-ss', f3(start), '-i', source, '-t', f3(end - start), '-vn', ...codec, dest], opts);
+  const got = songLength(await probe(dest, opts));
+  if (!(Math.abs(got - (end - start)) < 0.5)) throw new Error(`The cut came out ${got ? got.toFixed(1) : 'empty'} s long, not ${(end - start).toFixed(1)} s`);
 }
 
 /* ---------- randomness ---------- */
@@ -488,7 +519,8 @@ async function renderJob(job, { signal, progress = () => {} } = {}) {
     if (extSeconds > 0) {
       progress('photos and lyrics');
       const extStart = plan.reelPart - XFADE;
-      const lyrics = scheduleLyrics(job.lyrics, job.startOffset, plan.reelPart, plan.duration);
+      // Lyric times are in the song's own time: a slice starts at lyricStart, not at the start of the slice.
+      const lyrics = scheduleLyrics(job.lyrics, job.lyricStart ?? job.startOffset, plan.reelPart, plan.duration);
       const pool = photos.length > 1 ? photos.slice(needBackground ? 1 : 0) : photos;
       ext = await renderExtension({ photos: pool, seconds: extSeconds, lyrics, lyricOffset: extStart, work, random }, opts);
     }
@@ -521,6 +553,8 @@ module.exports = {
   separateVoice,
   voiceActivity,
   planTiming,
+  sliceExt,
+  cutSong,
   parseLyrics,
   scheduleLyrics,
   renderJob,

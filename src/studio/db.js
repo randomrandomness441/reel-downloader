@@ -4,7 +4,8 @@
  * The studio's tables, in SQLite (node:sqlite, built into Node 22).
  *
  *   reels    one row per downloaded video; stage new → separating → ready.
- *            `queued` is 1 once it was picked in the Studio: nothing is made from it before
+ *            `queued` is 1 once it was picked in the Studio (or Make pressed on it); plan() clears it
+ *            once that reel's videos are planned, so later songs or song edits make nothing for it
  *   songs    the song parts the user uploaded; `rev` goes up on every change
  *   photos   the pool the extension and backgrounds are drawn from
  *   renders  one row per reel × song; remembers the revisions it was made from,
@@ -219,6 +220,11 @@ const MIGRATIONS = [
   rebuildWithKeys,
   rebuildPosts,
   keepPostHistory,
+  `
+  -- A song can be cut to a part: End at, and the file cut from the original (which is never changed).
+  ALTER TABLE songs ADD COLUMN end_offset REAL;
+  ALTER TABLE songs ADD COLUMN slice_file TEXT;
+  `,
 ];
 
 /** Migration 12: rows no longer pointed at by anything go; (project, code) becomes a real key; the dead `edits` table goes. */

@@ -132,6 +132,26 @@ class Engine {
     return out;
   }
 
+  /**
+   * Forgets that these reels passed (or were turned away at) the steps with these step ids, so the next Edit runs them again.
+   * Plain statements (no transaction of its own), so it can run inside the studio's. A reel that was posted, or is scheduled
+   * to post, keeps its runs: its posts are on record and it stays where it is.
+   */
+  forgetSteps(pid, codes, stepIds) {
+    const flow = this.flow(pid);
+    const keys = flow.filter((inst) => stepIds.includes(inst.step)).map((inst) => inst.key);
+    const postKeys = flow.filter((inst) => inst.step === 'post' || inst.step === 'schedule').map((inst) => inst.key);
+    if (!codes.length || !keys.length) return;
+    const posts = this.db.q('SELECT 1 FROM posts WHERE project_id=? AND code=? LIMIT 1');
+    const postRun = this.db.q("SELECT 1 FROM runs WHERE project_id=? AND code=? AND step_key=? AND status='passed'");
+    const del = this.db.q('DELETE FROM runs WHERE project_id=? AND code=? AND step_key=?');
+    for (const code of codes) {
+      if (posts.get(pid, code) || postKeys.some((key) => postRun.get(pid, code, key))) continue;
+      for (const key of keys) del.run(pid, code, key);
+    }
+    this.bus.emit({ type: 'runs', project: pid });
+  }
+
   /** Forget where reels were (they were removed, or are starting over). */
   forget(pid, codes) {
     const del = this.db.q('DELETE FROM runs WHERE project_id=? AND code=?');
