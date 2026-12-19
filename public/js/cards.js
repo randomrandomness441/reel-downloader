@@ -75,10 +75,10 @@ export function reconcile(grid, items) {
   });
 }
 
-/** The pills a card may carry for what posting did with it. */
-function postPill(P, code, renderId) {
+/** The pills a card may carry for what posting did with it. `done` is the server's count of this reel's posts that went out (the same count Home shows). */
+function postPill(P, code) {
   const posts = P.pub.posts.filter((p) => p.code === code);
-  const done = renderId ? (P.pub.videos.find((v) => v.id === renderId) || {}).posted || 0 : posts.filter((p) => p.status === 'done').length;
+  const done = (P.pub.posted || {})[`${P.project.id}|${code}`] || 0;
   const everyone = P.pub.accounts.length > 0 && done >= P.pub.accounts.length;
   const waiting = posts.filter((p) => p.status === 'scheduled').sort((a, b) => a.due_at - b.due_at)[0];
   if (waiting) return { html: `<span class="pill live" title="@${esc(waiting.username)}">${esc(new Date(waiting.due_at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}</span>`, done, everyone };
@@ -111,7 +111,7 @@ function clipCard(P, item, why = null, review = false) {
   const side = s ? Math.min(s.width || 0, s.height || 0) : reel ? qualityOf(reel) : 0;
   const tooLong = Boolean(s && s.duration != null && P.st.songs.length && !s.fits && s.queued === 0);
   const name = reel && reel.username ? reel.username : String(source).split('/').pop().replace(/\.[^.]+$/, '');
-  const post = postPill(P, code, null);
+  const post = postPill(P, code);
   const tag = editTag(P, code);
   const pill = why ? `<span class="pill bad" title="${esc(why)}">turned away</span>` : tooLong ? '<span class="pill dim">too long</span>' : post.html;
   return {
@@ -134,7 +134,7 @@ function videoCard(P, item, review = false) {
   const file = song && r && r.output ? `/studio/media/output/${urlPath(r.output)}${editTag(P, code).v}` : '';
   const done = status === 'done' && file;
   const busy = status === 'pending' || status === 'rendering';
-  const post = postPill(P, code, done ? r.id : null);
+  const post = postPill(P, code);
   const tag = editTag(P, code);
   const pill =
     busy ? `<span class="pill live">${file ? 'updating' : 'making'}</span>`

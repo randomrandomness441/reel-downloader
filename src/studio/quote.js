@@ -14,7 +14,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const media = require('./media');
-const { UserError, inside } = require('./worker');
+const { UserError, inside, dropWaitingPosts } = require('./worker');
 const { tx } = require('./db');
 
 const sha = (text) => crypto.createHash('sha1').update(text).digest('hex');
@@ -264,9 +264,9 @@ function discard(ctx, id) {
   const row = db.q('SELECT * FROM variants WHERE id = ? AND project_id = ?').get(Number(id), ctx.pid);
   if (!row) throw new UserError('That edited video is not in this project.');
   const file = inside(outputDir, row.file);
-  // The rows go first, in one step (a scheduled post of this video is cancelled; one that went out keeps its record); the file after.
+  // The rows go first, in one step (a waiting post of this video is cancelled; one that went out keeps its record); the file after.
   tx(db, () => {
-    db.q("DELETE FROM posts WHERE variant_id = ? AND status IN ('scheduled','queued')").run(row.id);
+    dropWaitingPosts(db, 'variant_id = ?', [row.id]);
     db.q('DELETE FROM variants WHERE id = ?').run(row.id);
   });
   fs.rmSync(file, { force: true });

@@ -94,8 +94,9 @@ class Projects {
   }
 
   /**
-   * Forgets a project. Its rows go in one step (the database's cascades take the reels, their videos, edited
-   * videos, posts, songs, photos and the rest with it); its files are then moved, not deleted, into
+   * Forgets a project. Its rows go in one step (its posts go first, finished ones included: a project is removed as a
+   * whole; the database's cascades take the reels, their videos, edited videos, songs, photos and the rest with it);
+   * its files are then moved, not deleted, into
    * data/backups/deleted-projects/<name>-<time>/, so nothing is lost for good by a click.
    */
   remove(id) {
@@ -114,6 +115,8 @@ class Projects {
       if (project.id === FIRST) for (const r of rows('SELECT source AS f FROM reels WHERE project_id=?')) moves.push([this.root, r.f, 'downloads']);
     }
     tx(db, () => {
+      // Posts go before the reels, so no post is left pointing at a video that goes with the reel.
+      db.q('DELETE FROM posts WHERE project_id=?').run(project.id);
       db.q('DELETE FROM activity WHERE project_id=?').run(project.id);
       db.q('DELETE FROM projects WHERE id=?').run(project.id);
     });

@@ -218,6 +218,7 @@ const MIGRATIONS = [
   tidy,
   rebuildWithKeys,
   rebuildPosts,
+  keepPostHistory,
 ];
 
 /** Migration 12: rows no longer pointed at by anything go; (project, code) becomes a real key; the dead `edits` table goes. */
@@ -424,6 +425,59 @@ function rebuildPosts(db) {
 }
 rebuildPosts.rebuild = true;
 
+/**
+ * Migration 15: a post that went out outlives the made video it was of. When a song or a reel goes, its made
+ * videos go, but a `done` or `unknown` post stays as a record with render_id cleared; the file and song name it
+ * went out with are kept on the row. Waiting and failed posts (scheduled, queued, failed) are removed by the code that
+ * removes the video, before the video goes; a posting one refuses the removal. The CHECK below makes any that were missed fail loudly, not orphan.
+ * Deleting an account still removes its posts. Deleting a project removes its posts.
+ */
+function keepPostHistory(db) {
+  const before = db.prepare('SELECT COUNT(*) AS n FROM posts').get().n;
+  db.exec(`
+    CREATE TABLE posts2 (
+      id         INTEGER PRIMARY KEY,
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      render_id  INTEGER REFERENCES renders(id) ON DELETE SET NULL,
+      variant_id INTEGER REFERENCES variants(id) ON DELETE SET NULL,
+      code       TEXT,
+      clip       TEXT,
+      status     TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('scheduled','queued','posting','done','failed','unknown')),
+      media_code TEXT,
+      permalink  TEXT,
+      caption    TEXT,
+      error      TEXT,
+      due_at     INTEGER,
+      file_name  TEXT, -- the file that went out (its base name), kept when the made video is removed
+      song_name  TEXT, -- the song it was made with, kept the same way
+      created_at INTEGER NOT NULL,
+      CHECK (((render_id IS NULL AND clip IS NULL) AND status IN ('done','unknown')) OR ((render_id IS NOT NULL) <> (clip IS NOT NULL))),
+      CHECK ((status = 'done') = (media_code IS NOT NULL))
+    );
+    INSERT INTO posts2 (id, project_id, account_id, render_id, variant_id, code, clip, status, media_code, permalink, caption, error, due_at, created_at)
+      SELECT id, project_id, account_id, render_id, variant_id, code, clip, status, media_code, permalink, caption, error, due_at, created_at FROM posts;
+    DROP TABLE posts;
+    ALTER TABLE posts2 RENAME TO posts;
+    CREATE UNIQUE INDEX posts_once_render   ON posts(render_id, account_id)  WHERE render_id IS NOT NULL AND variant_id IS NULL AND status IN ('scheduled','queued','posting','done','unknown');
+    CREATE UNIQUE INDEX posts_once_variant  ON posts(variant_id, account_id) WHERE variant_id IS NOT NULL AND status IN ('scheduled','queued','posting','done','unknown');
+    CREATE UNIQUE INDEX posts_once_clip     ON posts(project_id, code, account_id) WHERE clip IS NOT NULL AND status IN ('scheduled','queued','posting','done','unknown');
+    CREATE UNIQUE INDEX posts_once_detached ON posts(project_id, code, account_id) WHERE render_id IS NULL AND clip IS NULL AND status IN ('done','unknown');
+    CREATE INDEX posts_render  ON posts(render_id);
+    CREATE INDEX posts_account ON posts(account_id, status, due_at);
+    CREATE INDEX posts_due     ON posts(status, due_at);
+    CREATE INDEX posts_item    ON posts(project_id, code);
+  `);
+  // The snapshot for the posts already there: the file and song they were made from, while they still point at them.
+  const made = db.prepare(`SELECT p.id, p.clip, r.output, v.file AS variant_file, s.name AS song
+    FROM posts p LEFT JOIN renders r ON r.id = p.render_id LEFT JOIN songs s ON s.id = r.song_id LEFT JOIN variants v ON v.id = p.variant_id`).all();
+  const fill = db.prepare('UPDATE posts SET file_name = ?, song_name = ? WHERE id = ?');
+  for (const row of made) fill.run((row.variant_file || row.output || row.clip) ? path.basename(row.variant_file || row.output || row.clip) : null, row.song ?? null, row.id);
+  const after = db.prepare('SELECT COUNT(*) AS n FROM posts').get().n;
+  if (after !== before) throw new Error(`Migration 15 changed the number of posts (${before} became ${after}); nothing was changed.`);
+}
+keepPostHistory.rebuild = true;
+
 
 /**
  * Projects. Everything that was one global bucket becomes project 1 ("Reel remix"); nothing is moved
@@ -533,6 +587,9 @@ function toProjects(db) {
   }
 }
 
+/** The posts that are history: they went out (or may have). They stay on record once their video is gone. SQL list of statuses. */
+const HISTORY = "('done','unknown')";
+
 function openDb(file, { upTo = null } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
@@ -593,4 +650,4 @@ function tx(db, fn) {
   }
 }
 
-module.exports = { openDb, tx };
+module.exports = { openDb, tx, HISTORY };
