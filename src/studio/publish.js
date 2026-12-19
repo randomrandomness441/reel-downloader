@@ -217,7 +217,7 @@ function insertPosts(db, jobs, status, caption, dueFor = () => null) {
  * Sends posts that are already written down as `queued`, one at a time, each in its own window.
  * `done` resolves when the whole batch went out. Every outcome is written to the post's row.
  */
-function send(studio, jobs, caption, { poster, cooldownMs = COOLDOWN_MS, openBrowser = null } = {}) {
+function send(studio, jobs, caption, { poster, cooldownMs = COOLDOWN_MS, openBrowser = null, gapMs = null } = {}) {
   const { db, dataDir } = studio;
   // A poster handed in replaces the composer outright (tests); otherwise the composer picks
   // real Chrome or the fake, from REEL_POSTER.
@@ -226,7 +226,7 @@ function send(studio, jobs, caption, { poster, cooldownMs = COOLDOWN_MS, openBro
   const real = Boolean(openBrowser) || (!poster && composer.pick() !== composer.fake);
   const open = openBrowser || ((profileDir) => new InstagramBrowser({ profileDir, viewport: VIEWPORT }));
   // One line for the poster: posts sent while it is busy join the end of it, and it works through them one by one.
-  for (const j of jobs) pending.push({ j, caption, post, real, open, cooldownMs });
+  for (const j of jobs) pending.push({ j, caption, post, real, open, cooldownMs, gapMs });
   if (drain) {
     batch.total += jobs.length;
     return drain;
@@ -234,7 +234,18 @@ function send(studio, jobs, caption, { poster, cooldownMs = COOLDOWN_MS, openBro
   batch = { running: true, total: jobs.length, done: 0, failed: 0, current: null, startedAt: now() };
   drain = (async () => {
     while (pending.length) {
-      const { j, caption: batchCaption, post: poster1, real: real1, open: open1, cooldownMs: pause } = pending.shift();
+      // The first post whose account has rested long enough; when every account is still resting, wait for the soonest one.
+      const t = now();
+      const at = pending.findIndex((p) => readyAt(db, p) <= t);
+      if (at < 0) {
+        const soonest = Math.min(...pending.map((p) => readyAt(db, p)));
+        batch.waiting = { until: soonest };
+        studio.changed?.();
+        await new Promise((resolve) => setTimeout(resolve, Math.min(Math.max(soonest - t, 50), 5000)));
+        continue;
+      }
+      batch.waiting = null;
+      const { j, caption: batchCaption, post: poster1, real: real1, open: open1, cooldownMs: pause, gapMs: gap } = pending.splice(at, 1)[0];
       const who = `@${j.account.username}`;
       // Re-read before it goes out: a post deleted while it waited (its video was removed) or changed is not sent.
       if (db.q('SELECT status FROM posts WHERE id=?').get(j.postId)?.status !== 'queued') {
@@ -285,6 +296,8 @@ function send(studio, jobs, caption, { poster, cooldownMs = COOLDOWN_MS, openBro
           } catch {}
         }
       }
+      // This account rests before its next post: a random time within the gap (when there is one).
+      if (gap) accountRest.set(j.account.id, now() + gap[0] + Math.random() * Math.max(0, gap[1] - gap[0]));
       batch.done += 1;
       batch.current = null;
       studio.changed?.(); // the page learns each post as it lands
@@ -313,7 +326,8 @@ function postBatch(studio, job, opts = {}) {
   // Every post is written down before anything goes out, so a stopped app leaves a clear trace.
   insertPosts(db, jobs, 'queued', caption);
   studio.changed?.();
-  const done = send(studio, jobs, caption, opts);
+  const gapMs = job.gap && Number(job.gap.max) > 0 ? [Math.max(0, Number(job.gap.min) || 0) * 60000, Math.max(Number(job.gap.min) || 0, Number(job.gap.max)) * 60000] : null;
+  const done = send(studio, jobs, caption, { gapMs, ...opts });
   return { queued: jobs.length, skipped, done };
 }
 
@@ -463,6 +477,19 @@ function auditPosts(db, log = console.log) {
 async function close() {
   const job = addJob;
   if (job && job.browser) await job.browser.close().catch(() => {});
+}
+
+/** When each account may post again (account id -> time), set after each of its posts; seeded from the last post on record after a restart. */
+const accountRest = new Map();
+function readyAt(db, pendingItem) {
+  const { j, gapMs } = pendingItem;
+  if (!gapMs) return 0;
+  const id = j.account.id;
+  if (!accountRest.has(id)) {
+    const last = db.q("SELECT MAX(created_at) AS t FROM posts WHERE account_id=? AND status IN ('done','unknown','posting')").get(id)?.t || 0;
+    accountRest.set(id, last ? last + gapMs[0] : 0);
+  }
+  return accountRest.get(id);
 }
 
 let addJob = null; // the one open sign-in window, if any
