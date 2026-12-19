@@ -41,6 +41,7 @@ class InstagramBrowser {
     try {
       ctx = await chromium.launchPersistentContext(this.profileDir, {
         channel: 'chrome',
+        chromiumSandbox: true, // Playwright turns Chrome's sandbox off unless asked; keep it on
         headless: this.headless,
         viewport: this.headless ? { width: 1280, height: 800 } : this.viewport,
         locale: 'en-US',

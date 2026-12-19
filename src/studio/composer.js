@@ -59,9 +59,26 @@ async function awaitLogin({ browser, page, timeoutMs }) {
   return null;
 }
 
-/** Posts one video from one account's profile. Returns the reel's code, when it was seen. */
-async function postVideo({ browser, page, videoPath, caption }) {
+const REEL_LINKS = 'a[href^="/reel/"]';
+const reelCodes = async (page) =>
+  (await page.$$eval(REEL_LINKS, (links) => links.map((a) => a.getAttribute('href')))).map((href) => (/reel\/([^/?]+)/.exec(href) || [])[1]).filter(Boolean);
+
+/** The new reel among the ones the profile shows now: the first code that was not there before. A pinned reel is first in the grid, but it was there before. */
+const newReelCode = (codesNow, codesBefore) => (codesBefore ? codesNow.find((c) => !codesBefore.has(c)) : codesNow[0]) || null;
+
+/** Which reels the profile shows now, so the new one can be told from a pinned or older one. */
+async function reelsOnProfile(page, baseUrl, username) {
+  await page.goto(`${baseUrl}/${username}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForSelector(REEL_LINKS, { timeout: 6000 }).catch(() => {}); // an empty profile has none
+  return new Set(await reelCodes(page).catch(() => []));
+}
+
+/** Posts one video from one account's profile. Returns the new reel's code, when it was seen. */
+async function postVideo({ browser, page, videoPath, caption, username }) {
   if (!fs.existsSync(videoPath)) throw new Error(`The video is not on disk: ${videoPath}`);
+
+  let before = null;
+  if (username) await step('reading the profile', async () => (before = await reelsOnProfile(page, browser.baseUrl, username)));
 
   await step('opening Instagram', () =>
     page.goto(`${browser.baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 60000 }));
@@ -114,13 +131,20 @@ async function postVideo({ browser, page, videoPath, caption }) {
   await step('the confirmation', () => page.getByText('Your reel has been shared.').waitFor({ timeout: UPLOAD_MS }));
   await step('Done', () => page.getByRole('button', { name: 'Done' }).click({ timeout: STEP_MS }));
 
-  // 7. Done lands on the profile; the newest reel in the grid is ours.
+  // 7. Done lands on the profile. The new reel is the first link that was not there before: a
+  // pinned reel comes first in the grid, so "the first link" would be the wrong one.
   let code = null;
   await step('finding the reel on the profile', async () => {
-    const first = page.locator('a[href^="/reel/"]').first();
-    await first.waitFor({ timeout: STEP_MS });
-    code = (/reel\/([^/?]+)\/?/.exec(await first.getAttribute('href')) || [])[1] || null;
-  });
+    await page.locator(REEL_LINKS).first().waitFor({ timeout: STEP_MS });
+    const until = Date.now() + STEP_MS;
+    while (Date.now() < until) {
+      const codes = await reelCodes(page);
+      code = newReelCode(codes, before);
+      if (code) return;
+      await sleep(1500);
+      await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+    }
+  }).catch(() => {}); // the reel is shared by now; a link that cannot be read must not undo that
   return { code, permalink: code ? `https://www.instagram.com/reel/${code}/` : null };
 }
 
@@ -128,14 +152,17 @@ async function postVideo({ browser, page, videoPath, caption }) {
 
 const fake = (() => {
   let n = 0;
+  const sent = []; // what each post was handed, for tests to look at
   return {
+    sent,
     // A fresh profile is never signed in, but a fake one signs itself in as fake_user.
     async awaitLogin() {
       await sleep(50);
       return 'fake_user';
     },
-    async postVideo({ videoPath }) {
+    async postVideo({ videoPath, caption, username }) {
       await sleep(50);
+      sent.push({ username, caption, videoPath });
       if (!fs.existsSync(videoPath)) throw new Error(`The video is not on disk: ${videoPath}`);
       const code = `FAKE${String((n += 1)).padStart(3, '0')}`;
       return { code, permalink: `https://www.instagram.com/reel/${code}/` };
@@ -145,4 +172,4 @@ const fake = (() => {
 
 const pick = () => (process.env.REEL_POSTER === 'fake' ? fake : { awaitLogin, postVideo });
 
-module.exports = { whoIsIn, awaitLogin, postVideo, fake, pick };
+module.exports = { whoIsIn, awaitLogin, postVideo, newReelCode, fake, pick };

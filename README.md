@@ -1,8 +1,10 @@
 # Reel Studio
 
-One page that takes reels from Instagram and puts your song under them: type a hashtag,
-tick the reels you like, download them, make them with a song, then post the finished
-videos to your Instagram accounts, one after another, round and round.
+A studio for short videos, where each creator builds their own **flow**: the steps they want,
+in the order they want. Find reels on Instagram or drop in your own clips, check them, trim
+them, approve them, put a song under them, schedule them, post them to your accounts. Every
+creator's work lives in a **project** with its own flow, reels, songs and folder. The
+dashboard and the account activity are inside the studio, on its home page.
 
 ## Run it
 
@@ -18,7 +20,7 @@ needs `ffmpeg` and Demucs, which keeps the voice of a reel and drops its old mus
 
 ## Sign in once
 
-Open **Settings** (top right) and click **Sign in to Instagram**. A Chrome window
+Open **Accounts** in the sidebar and click **Sign in to Instagram**. A Chrome window
 opens; log in there as usual (two-factor codes work). The session is kept in
 `data/chrome-profile/`, so the next time it is already signed in.
 
@@ -26,65 +28,78 @@ This is a separate Chrome profile. Your everyday Chrome is not touched.
 
 ## Use it
 
-The page has four tabs in a row, **To download**, **Downloaded**, **Finished** and
-**Post**, each with its count. The tab in front shows its reels and its one button.
+A sidebar on the left: **Home**, your **Projects**, then the shared **Accounts** and the
+**Steps** catalog. (Addresses are `#/`, `#/p/3`, `#/p/3/flow`, `#/p/3/assets`, `#/accounts`,
+`#/steps`.)
 
-1. **Find.** Type hashtags in the search bar, separated by commas or spaces
-   (`aura, kobe`). `#` is optional. Press **Find reels**. It scrolls Instagram's
-   results in the Chrome window you are signed into, checks the view count of each
-   reel, and keeps the ones with enough views (100,000 by default; change it under
-   **Settings**).
-2. **To download.** Reels that pass appear here as they are checked, already ticked,
-   each with its views and its sharpness (`720p`, `1080p`). Click a reel to watch
-   it. Untick what you do not want and press **Download**. The best copy Instagram
-   has is taken: a reel uploaded in 1080p comes in 1080p.
-3. **Downloaded.** What you saved arrives here, already ticked, and this tab comes to
-   the front. Tick the reels to give the song to and press **Make reels**. A card
-   marked *too long* does not fit the song. **Open folder** shows where the reels are
-   kept on this computer: `downloads/`, one file per reel.
-4. **Finished.** Each made video appears here as it is done. Click a reel to play
-   it; **Save** takes the video to your Mac, and **Open folder** shows `output/`, where
-   every finished video is kept, one folder per reel.
-5. **Post.** Publish finished videos to your Instagram accounts. See the next section.
+**Home** is the dashboard: a card per project (its flow as a row of steps, and how many are
+found, saved, made, posted, turned away), and under them what each account did today and in
+the last 7 days. Instagram publishes no limits, so there is no risk score; the bars are for
+comparing load.
 
-Nothing is made from a reel until you tick it under **Downloaded**. Press **Stop**
-next to **Find reels** or **Download** at any time; nothing is lost, and whatever was
-not finished is picked up next time. The line at the bottom says what is happening,
-and **Details** shows the pipeline: what is waiting, what failed, and a **Keep /
-Mute** switch for each reel.
+**New project** (the **+** in the sidebar) starts from a template, and every step can be
+changed afterwards:
+
+| Template | Flow |
+|---|---|
+| Remix reels with a song | find, download, make, post |
+| Edit, review, post | find, download, make, quote, approve, post |
+| Research only | find, download, approve |
+| Repost clips | find, download, check, trim, approve, schedule, post |
+| My own clips | your folder, check, approve, post |
+
+A project page has three tabs.
+
+- **Board.** Drawn from the project's flow: one tab for each step that takes reels ("To
+  download", "To check", "To approve", "To post"), then **Done** and **Turned away** (with the
+  reason on each card). The main button names what one press does ("Download & make 3"; hover
+  for the chain), and where the steps after it are automatic it also offers "Download only".
+  After a press the board follows the reels to where they went. The first step has its own
+  panel: hashtags for **Find reels**, the project's folder for **Your own clips** (a video you
+  put in the folder shows up by itself).
+- **Flow.** The editor. **Add a step** from the catalog, move steps up and down, remove them,
+  choose for each whether it runs **Automatic** (right after the step before) or **I start
+  it**, and fill in its settings. It is checked as you edit ("Make with the song needs a saved
+  file: put Download before it") and a flow that does not hold together cannot be saved.
+- **Assets.** The project's songs and photos, shown when the flow has a step that makes videos.
+
+Adding a song: with a Make step and no song, the main button says **Add a song**; pick an
+audio file and it becomes the song. Start time, volume and lyrics are under **Edit**. A card
+marked *too long* does not fit the song.
+
+Press **Stop** next to **Find reels** at any time; nothing is lost. The line at the bottom says
+what is happening.
 
 ## Posting to your accounts
 
-The **Post** tab publishes finished videos through Instagram's own web composer —
-the same "New post → Post" dialog you would drive by hand, opened and driven by the
-app in its own Chrome window. Nothing is posted without your double-click on the
-button.
+Posting is done from the **Finished** tab, through Instagram's own web composer, the same
+"New post → Post" dialog you would drive by hand, opened and driven by the app in its own
+Chrome window. Nothing is posted until you press the second button.
 
-**Add an account.** Click **Add an account**. A fresh Chrome window opens; sign in to
-that account inside it. When Instagram shows you the feed, the app sees the login,
-reads the account's name from the page, and saves it with the profile folder it
-signed in from (`data/accounts/<login-…>/`). From then on that account can post
-without signing in again. Every account has its own folder, so any number of them can
-be signed in on one machine. Removing an account from the list forgets it; the folder
-stays on disk, so nothing else is touched.
+**Add an account.** Under **Accounts → Accounts to post to**, click **Add an account**. A fresh
+Chrome window opens; sign in to that account inside it. When Instagram shows you the feed, the
+app reads the account's name from the page and saves it with the profile folder it signed in
+from (`data/accounts/<login-…>/`). Every account has its own folder, so any number of them can
+be signed in on one machine. Removing an account forgets it; the folder stays on disk.
 
-**Pick videos and post.** The list shows every finished video. Tick some, write one
-caption for the whole batch, and press **Post N videos to M accounts** — twice, the
-second click is the real one. The mapping is round and round and even:
+**Post.** The videos you have just made are ticked. Press **Post N**: a panel opens with a
+caption box and a button that says **Post N videos to M accounts**. That button sends. (With
+no account yet it says **Add an account first** and takes you to Accounts.) The mapping is
+round and round and even:
 
-- the first video goes to the account with the fewest posts, the second to the next,
-  and so on — a batch of four videos over two accounts is two videos each;
-- each video goes out in its own composer window, one at a time, with a short pause
-  between posts (5 seconds; change with the `POST_COOLDOWN_MS` environment variable);
-- one broken post (a signed-out account, a refused upload) does not stop the batch —
-  its failure is written down in the list and the rest go out;
-- a video stays tickable until **every** account has had it, so one reel can be sent
-  to all accounts by posting again after each pass. Each pass moves every video one
-  account further.
+- the first video goes to the account with the fewest posts, the second to the next, and so
+  on: four videos over two accounts is two each;
+- each video goes out in its own composer window, one at a time, with a short pause between
+  posts (5 seconds; change with the `POST_COOLDOWN_MS` environment variable);
+- one broken post (a signed-out account, a refused upload) does not stop the batch; its reason
+  is written down and shown, and the rest go out;
+- a video stays ticked until **every** account has had it: press **Post** again for the next
+  pass. A card shows `posted 1/2`, then `posted`.
 
-While a batch is going out the button shows `Posting 2/5…`, the line under it says
-which account is in the window, and the result of each post — a link to the reel, or
-the reason it failed — appears under **Posted**.
+Every post is written down before it is sent. If the app is stopped in the middle, the posts
+that never finished are shown as failed with that reason, and nothing is sent again by itself:
+tick the video and post it again. A post whose link could not be read still counts as posted
+(it links to the profile), so it is never sent twice.
 
 **What it needs to work:**
 
@@ -108,6 +123,88 @@ app. If the note matters for a reel, make that video silent in the studio (volum
 near 0), post it from the phone app by hand, and pick the track there — otherwise
 the baked song plays under the chosen one.
 
+## Steps and the flow
+
+A flow is an ordered list of step **instances**, `{ key, step, gate, config }`, saved with the
+project. A step says what a reel must have to enter (`needs`) and what it has afterwards
+(`gives`): a `link` (found on Instagram), a `file` (saved here), a `video` (finished), or
+`posted`. A step with no `gives` passes the reel through as it is (a check, an approval).
+`gate` is `auto` (runs right after the step before it) or `manual` (waits for you).
+
+| Step | Needs, gives | What it does | Settings |
+|---|---|---|---|
+| Find reels | nothing, link | Searches hashtags, one after another | hashtags, min views, how many to keep, scroll and lookup limits |
+| Download | link, file | Saves the reels here | |
+| Your own clips | nothing, file | Takes videos dropped into the project folder | |
+| Check clips | file, file | Turns away clips that are too short, too long, not vertical, too small, each with its reason | min and max seconds, vertical only, min height |
+| Trim | file, file | Cuts seconds off the start or end, crops to 9:16. The original is kept in `originals/` | cut start, cut end, crop |
+| Approve | file or video, same | Waits until you tick what goes on | |
+| Add a quote | video or file, same | Dims the first seconds and puts a quote over them, typed or word by word. The original is kept in `data/edits/`, and every edit starts from it | typed, words, the list of quotes |
+| Make with the song | file, video | Song under each reel (Demucs and ffmpeg), one video per song | |
+| Schedule posts | video or file, same | Gives each a time on each account | minutes apart, most per account per day |
+| Post to accounts | video or file, posted | Posts round and round; with a time set, waits for it | which accounts, each video to one account taking turns (or to every account), caption |
+
+**Edit, review, post.** The *Edit, review, post* template is the loop: reels are found, downloaded,
+made with your song, and a quote is put on each. They then wait in **To approve**, where every
+card has **Send**, **Re-edit** and **Ignore**, and an **edited · typed** (or **words**) tag with the
+quote in its tooltip.
+
+- **Send** puts the reel in the poster's line. The poster takes the next account in turn, opens that
+  account's own Chrome window and posts that one reel, with the song already in it. Send as many as
+  you like while it works: they join the end of the line, one after another. With no account added
+  it says so and the reel stays where it is.
+- **Re-edit** tries the next style and the next quote, from the saved original, so quotes never stack.
+- **Ignore** turns the reel away ("Ignored by you"); it stays saved under *Turned away*.
+
+**The board.** A flow that finds, downloads, edits and posts is shown as four places: **Found**,
+**Downloaded**, **Edited**, **Posted** (and a quiet *Turned away*). Each has one button: *Download*,
+*Edit*, *Post*. Making and quoting run by themselves, so a reel being made is still *Downloaded*;
+everything edited and not yet posted stays in *Edited*. Tick reels there and press **Edit** to type a
+quote, a closing quote and a caption for them (empty means "the next quote"), then **Post**. The size
+buttons (S M L XL) make the cards as tall as a reel. Other flows keep one tab per step.
+
+**Edited videos.** Editing a reel gives one video per style (typed, words), each its own file in a
+`variants/` folder beside the made video, which is never changed. In *Edited* each is a card of its
+own, with its style tag, and a row of tags (All / typed / words) filters them. Tick the ones you want,
+**Edit** them (their words, closing quote, caption), or **Post** them: each goes to the next account in
+turn. A reel stays in *Edited* until every one of its edited videos has gone out; the ✕ on a card
+throws that video away (when it was the reel's last, the reel is turned away). Cards are stacked: the
+video, then its words, then its buttons. While a quote is on screen the picture under it is softened.
+
+**Long reels.** A reel more than 3 seconds longer than the song is "too long" and cannot be ticked,
+unless the Make step's *A reel longer than the song is cut to the song* is on (the *Edit, review,
+post* template turns it on). Then the reel is cut to the song's length and made like any other.
+
+**Closing quote.** When the song is longer than the reel, the video goes on after the reel ends. In that
+part the picture dims and a short, strong line comes in word by word while the song plays. It is picked
+from the step's *Closing quotes* list so that it has time to be read, can be typed in the Edit panel,
+and can be switched off in the step's settings. Captions are kept per reel and posted with it.
+
+Quotes come from a list you can change in the step's settings; the shipped ones are generic lines
+with no attributions. Each quote is drawn once in a headless Chrome and kept in `data/quotes/`.
+
+Scheduled posts are sent by a timer while the app runs, and they survive a restart (the times
+were your choice). Posts that were already on their way when the app stopped are marked failed,
+not resumed, so nothing is sent twice. Posting a clip (not a made video) needs no song.
+
+Add a step of your own in `src/flow/builtin.js`:
+
+```js
+define({
+  id: 'screen', label: 'Screen', verb: 'screen', group: 'prepare', blurb: 'Keep only the good ones.',
+  needs: 'file', gives: null, gate: 'auto',
+  config: [{ key: 'minViews', label: 'At least this many views', type: 'number', default: 1000 }],
+  check(ctx) {},                                     // may refuse before any work
+  async run(ctx, codes) {                            // ctx.config is defaults plus the project's settings
+    return { pass: codes.filter(ok), reject: codes.filter(bad).map((code) => ({ code, reason: 'Why not' })) };
+  },
+});
+```
+
+It shows up in the **Steps** page and the Flow editor's catalog with its settings form, with no
+page code. Where every reel is in the flow is kept in the `runs` table; a rejected reel stays
+saved but goes no further.
+
 ## The song, and how it fits a reel
 
 Click the song's name at the top right (or **Add a song**). Upload the part of a song
@@ -126,7 +223,7 @@ A reel starts muted: you hear only the song. To keep a reel's own voice as well 
 voice-over, for example), switch it to **Keep** under **Details**. A picked reel gets a
 video with every song; select a song in the Songs list to see its finished videos.
 
-**Photos** (under **Settings**) fill the time after a reel ends, one every few seconds
+**Photos** (a project's **Assets** tab) fill the time after a reel ends, one every few seconds
 with the lyrics on top, and sit blurred behind reels that are not upright. With no
 photos, stills from the reel itself are used.
 
@@ -185,31 +282,20 @@ address on Instagram's side — spread the posts out (a few per account per day)
 know that accounts that mostly repost other people's work can be dropped from
 recommendations by Instagram.
 
-## Settings
+## Settings that moved
 
-Under **Settings** at the top right:
+There is no global Settings sheet any more. Search settings (min views, how many to keep, scroll
+limits) are in **Find reels** on the Board ("More") and in the Flow editor. Posting accounts and
+the finder's activity are under **Accounts**. **Clear the To download list** is on the Board.
 
-| Setting | Meaning |
-|---|---|
-| Min views | Only reels at or above this count are kept (100,000) |
-| Reels to aim for | Per hashtag: stop once this many have passed (50). A reel found under several hashtags is one card |
-| Max scrolls per hashtag | Hard stop for scrolling one page (80) |
-| Max reels per hashtag | Stop scrolling once this many videos are seen (400) |
-| Max reels to check per hashtag | How many view counts may be looked up (300). Reels beyond it are left unchecked |
-
-**Clear the To download list** forgets the reels that were found but not downloaded.
-Downloaded reels and finished videos are not touched.
-
-To change the pacing, edit the numbers at the top of `src/search.js` and
-`src/download.js`; the pause between posts is `POST_COOLDOWN_MS` in
-`src/studio/publish.js`.
+To change the pacing, edit the numbers at the top of `src/search.js` and `src/download.js`; the
+pause between posts is `POST_COOLDOWN_MS` in `src/studio/publish.js`.
 
 ## Where things go
 
-- `downloads/` — the reels, named `<account>_<reel id>.mp4`
-- `data/state.json` — the list of found reels, so it survives a restart
-- `data/studio.db` — the Studio's own tables: which reels are picked, the songs, the videos, the accounts, what was posted where
-- `data/archive.txt` — every reel already saved, so nothing is downloaded twice
+- `downloads/` — the first project's reels, named `<account>_<reel id>.mp4`; every other project has `downloads/<project name>/`
+- `data/studio.db` — everything the app keeps: found reels, which are picked, the songs, the videos, the accounts, what was posted where, the projects and their flows, where every reel is in its flow, the account activity (an older `state.json` is imported once)
+- `data/archive.txt` (and `archive-<project>.txt`) — every reel already saved, so nothing is downloaded twice
 - `data/chrome-profile/` — the signed-in Chrome profile the finder and downloader use
 - `data/accounts/` — one Chrome profile folder per posting account
 - `output/` — the finished videos, one folder per reel
@@ -242,27 +328,38 @@ Chrome window. Both only read; neither contacts Instagram.
 npm test
 ```
 
-Nothing in the suite touches Instagram. `test/unit.js` checks the data reading and
-saving. `test/studio.js` checks the timing rule, lyric timing and tables.
-`test/studio-e2e.js` runs the pipeline on short seed clips, with Demucs replaced by a
-plain audio extraction, and checks the page around it. `test/e2e.js` runs the whole
-app, in headless Chrome, against `test/mock-instagram.js`, a stand-in shaped after the
-real site: a keyword results page with video tiles and no counts, a per-post details
-request, photos mixed in that must be skipped, expired links that force the yt-dlp
-fallback, refused requests that force opening the post, and 1080p uploads whose best
-copy sits in the DASH manifest. Then reels are downloaded from the page itself, the
-rest through the same route the page uses, and the page is checked again. Pass
-`--keep` to watch the browser: `node test/e2e.js --keep`.
+Nothing touches Instagram. The tests are organised by feature, not by file, and each fails by
+name when its feature breaks:
 
-The posting side is tested with the composer replaced by a fake (`REEL_POSTER=fake`),
-so no Chrome window opens and nothing is published: `test/publish.js` checks the
-accounts, the round-robin mapping, the fill-in passes and the failure recording;
-`test/publish-e2e.js` drives the real page in headless Chrome through adding an
-account, ticking a video, posting it, and the guard against posting it twice.
+- `test/journey.test.js`: the real page in headless Chrome, against `test/mock-instagram.js`, a
+  stand-in shaped after the real site. Find by two hashtags, add a song, one press takes three
+  reels to finished videos (and the board follows), post them to two accounts, and Home and
+  Accounts show the numbers.
+- `test/studio.test.js`: a second creator in the page: new project from a template, the flow
+  editor (checked as you go, saved, kept after a reload), a setting steering a step, songs
+  belonging to one project.
+- `test/projects.test.js`: an old database becomes the first project with everything in it;
+  two projects are separate worlds.
+- `test/fit.test.js`: a reel longer than the song, with the cut-to-song setting off and on.
+- `test/closing.test.js`: the closing quote after the reel ends (a 10 s reel, a 24 s song).
+- `test/review.test.js`: make, quote, stop at Approve; Re-edit from the original; Send, Ignore and
+  Re-edit from the page; the poster's line and its round robin; Send with no account.
+- `test/steps.test.js`: check, trim, approve, schedule, post; the timer sends only what is due;
+  scheduled posts survive a restart.
+- `test/flow.test.js`: the step factory through the real server: settings, a step inserted in
+  the flow turns reels away with its reason, a manual step stops the chain, a step can refuse
+  before any work, the flow survives a restart.
+- `test/render.test.js`: how a song fits a reel, what is remade when something changes.
+- `test/posting.test.js`: round and round, a broken post, a crash, a link that cannot be read,
+  a window left open.
+- `test/resilience.test.js`: a restart, Open folder, leaked file handles, writes per change,
+  one serialisation per event.
 
-**One real post, by hand.** When you want to check the composer against the live
-site: start the app, on the Post tab click **Add an account** and sign in with a
-spare account, tick one finished video, write a caption, and click **Post** twice.
-The link appears under **Posted**; the reel can be deleted from the account
-afterwards. To watch it happen, leave the Chrome window visible — each post opens
-its own window for a minute or two.
+Posting is tested with the composer replaced by a fake (`REEL_POSTER=fake`), so no Chrome window
+opens and nothing is published. `test/helpers.js` holds the shared setup. Run one file with
+`node --test test/journey.test.js`.
+
+**One real post, by hand.** To check the composer against the live site: start the app, under
+**Accounts** add a spare account, make or pick one finished video, open the **To post** tab, press **Post**, then **Post 1
+video to 1 account**. The link appears under the grid; the reel can be deleted from the account
+afterwards. Each post opens its own Chrome window for a minute or two.

@@ -13,10 +13,10 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { tx } = require('./db');
 const { UserError } = require('./worker');
 const { InstagramBrowser } = require('../browser');
 const composer = require('./composer');
+const metrics = require('../metrics');
 
 const VIEWPORT = { width: 560, height: 950 }; // the layout whose + opens the composer
 const ADD_TIMEOUT_MS = 10 * 60 * 1000; // how long a sign-in window stays open
@@ -27,7 +27,7 @@ const now = () => Date.now();
 /* ---------- accounts ---------- */
 
 const listAccounts = (db) =>
-  db.prepare('SELECT id, username, profile_dir AS profileDir, created_at AS createdAt FROM accounts ORDER BY username').all();
+  db.q('SELECT id, username, profile_dir AS profileDir, created_at AS createdAt FROM accounts ORDER BY username').all();
 
 /**
  * Opens a fresh Chrome window; once the user signs into it, the account is saved with the
@@ -48,9 +48,12 @@ function addAccount(studio) {
     } else {
       const browser = new InstagramBrowser({ profileDir: dir, viewport: VIEWPORT });
       addJob.browser = browser;
-      const page = await browser.open();
-      username = await api.awaitLogin({ browser, page, timeoutMs: ADD_TIMEOUT_MS });
-      await browser.close();
+      try {
+        const page = await browser.open();
+        username = await api.awaitLogin({ browser, page, timeoutMs: ADD_TIMEOUT_MS });
+      } finally {
+        await browser.close().catch(() => {});
+      }
     }
     const wasJob = addJob;
     addJob = null;
@@ -60,7 +63,7 @@ function addAccount(studio) {
     }
     const rel = path.relative(studio.dataDir, dir);
     const { changes } = studio.db
-      .prepare('INSERT INTO accounts (username, profile_dir, created_at) VALUES (?,?,?) ON CONFLICT(username) DO NOTHING')
+      .q('INSERT INTO accounts (username, profile_dir, created_at) VALUES (?,?,?) ON CONFLICT(username) DO NOTHING')
       .run(username, rel.split(path.sep).join('/'), now());
     note = changes ? `Added @${username}.` : `@${username} was already in the list.`;
     return username;
@@ -81,114 +84,309 @@ async function cancelAddAccount() {
 }
 
 function removeAccount(db, id) {
-  db.prepare('DELETE FROM accounts WHERE id=?').run(Number(id));
+  db.q('DELETE FROM accounts WHERE id=?').run(Number(id));
 }
 
 /* ---------- posting, round and round ---------- */
 
-/**
- * Maps the ticked videos onto the accounts and starts posting. Returns at once with the
- * plan; `done` resolves when the whole batch went out (the route ignores it, tests await it).
- */
-function postBatch(studio, job, { poster, cooldownMs = COOLDOWN_MS } = {}) {
-  const { db, outputDir, dataDir } = studio;
-  // A poster handed in replaces the composer outright (tests); otherwise the composer picks
-  // real Chrome or the fake, from REEL_POSTER.
-  const post = poster || composer.pick().postVideo;
-  const real = !poster && composer.pick() !== composer.fake;
-  const accounts = listAccounts(db);
+/** Accounts a job may use: the ones it names, or all of them. */
+function accountsFor(db, wanted) {
+  const all = listAccounts(db);
+  const ids = new Set((Array.isArray(wanted) ? wanted : []).map(Number));
+  const accounts = ids.size ? all.filter((a) => ids.has(a.id)) : all;
   if (!accounts.length) throw new UserError('Add an Instagram account first.');
-  if (batch.running) throw new UserError('A batch is already going out. Wait for it.');
+  return accounts;
+}
 
-  const ids = [...new Set((Array.isArray(job.renderIds) ? job.renderIds : []).map(Number).filter(Boolean))];
-  const renders = ids
-    .map((id) => db.prepare("SELECT id, output, reel_id FROM renders WHERE id=? AND status='done' AND output IS NOT NULL").get(id))
-    .filter(Boolean);
-  if (!renders.length) throw new UserError('Tick some finished videos first.');
+/**
+ * The things to post: finished videos (`renderIds`) and clips posted as they are (`clips`: reels
+ * of a project, by shortcode). Each carries the file to send.
+ */
+function resolveItems(studio, job) {
+  const { db, outputDir, downloadDir } = studio;
+  const items = [];
+  const renderIds = [...new Set((Array.isArray(job.renderIds) ? job.renderIds : []).map(Number).filter(Boolean))];
+  for (const id of renderIds) {
+    const r = db.q("SELECT r.id, r.output, re.id AS reel_id, re.code, re.project_id FROM renders r JOIN reels re ON re.id=r.reel_id WHERE r.id=? AND r.status='done' AND r.output IS NOT NULL").get(id);
+    if (r) items.push({ renderId: r.id, reelId: r.reel_id, code: r.code, projectId: r.project_id, file: path.join(outputDir, r.output), caption: captionOf(db, r.project_id, r.code) });
+  }
+  for (const id of [...new Set((Array.isArray(job.variants) ? job.variants : []).map(Number).filter(Boolean))]) {
+    // An edited video: its own file, made from a finished video.
+    const v = db.q("SELECT v.id, v.code, v.project_id, v.render_id, v.file, re.id AS reel_id FROM variants v JOIN renders r ON r.id=v.render_id JOIN reels re ON re.id=r.reel_id WHERE v.id=? AND r.status='done'").get(id);
+    if (v && fs.existsSync(path.join(outputDir, v.file))) items.push({ renderId: v.render_id, variantId: v.id, reelId: v.reel_id, code: v.code, projectId: v.project_id, file: path.join(outputDir, v.file), caption: captionOf(db, v.project_id, v.code) });
+  }
+  for (const clip of Array.isArray(job.clips) ? job.clips : []) {
+    const r = db.q("SELECT id, source, code, project_id FROM reels WHERE project_id=? AND code=? AND stage!='missing'").get(Number(clip.projectId) || 1, String(clip.code));
+    if (r) items.push({ renderId: null, reelId: r.id, code: r.code, projectId: r.project_id, clip: r.source, file: path.join(downloadDir, r.source), caption: captionOf(db, r.project_id, r.code) });
+  }
+  return items;
+}
 
-  const caption = String(job.caption || '').trim();
+/** The caption written for this one reel, or null when none was (the batch's caption is used then). */
+const captionOf = (db, projectId, code) => db.q('SELECT caption FROM captions WHERE project_id=? AND code=?').get(projectId, code)?.caption ?? null;
+
+/** For each reel of a job: how many of these accounts have had it, or been promised it (the fewest, over its videos). */
+function coverage(studio, job, accounts) {
+  const out = new Map();
+  for (const item of resolveItems(studio, job)) {
+    const n = accounts.filter((a) => promised(studio.db, item, a)).length;
+    out.set(item.code, Math.min(out.get(item.code) ?? Infinity, n));
+  }
+  return out;
+}
+
+/** Has any video made from this item's render gone, or been promised, to this account? (The same video is never posted twice to one account.) */
+function renderTaken(db, item, account) {
+  if (!item.renderId) return false;
+  const live = "(media_code IS NOT NULL OR status IN ('scheduled','queued','posting','unknown'))";
+  return Boolean(db.q(`SELECT 1 FROM posts WHERE render_id=? AND account_id=? AND ${live}`).get(item.renderId, account.id));
+}
+
+/** Has this item already gone, or been promised, to this account? */
+function promised(db, item, account) {
+  const live = "(media_code IS NOT NULL OR status IN ('scheduled','queued','posting','unknown'))";
+  return item.variantId
+    ? db.q(`SELECT 1 FROM posts WHERE variant_id=? AND account_id=? AND ${live}`).get(item.variantId, account.id)
+    : item.renderId
+    ? db.q(`SELECT 1 FROM posts WHERE render_id=? AND account_id=? AND variant_id IS NULL AND ${live}`).get(item.renderId, account.id)
+    : db.q(`SELECT 1 FROM posts WHERE render_id IS NULL AND project_id=? AND code=? AND account_id=? AND ${live}`).get(item.projectId, item.code, account.id);
+}
+
+/**
+ * Round and round: the account with the fewest posts takes the next item (ties go to the first in
+ * order), so batches stay even and a restart changes nothing.
+ */
+function assign(db, items, accounts) {
+  const counts = new Map(accounts.map((a) => [a.id, db.q("SELECT COUNT(*) AS n FROM posts WHERE account_id=? AND (media_code IS NOT NULL OR status IN ('scheduled','queued','posting','unknown'))").get(a.id).n]));
   const jobs = [];
   const skipped = [];
-  const counts = new Map(accounts.map((a) => [a.id, db.prepare('SELECT COUNT(*) AS n FROM posts WHERE account_id=? AND media_code IS NOT NULL').get(a.id).n]));
-  for (const render of renders) {
-    // Round and round: the account with the fewest posts takes the next video (ties go to
-    // the first in order), so the batches stay even and a restart changes nothing.
-    const [account] = accounts
-      .filter((a) => !db.prepare('SELECT 1 FROM posts WHERE render_id=? AND account_id=? AND media_code IS NOT NULL').get(render.id, a.id))
-      .sort((a, b) => counts.get(a.id) - counts.get(b.id) || a.username.localeCompare(b.username));
+  for (const item of items) {
+    // An edited video also stays off an account that already has another video made from the same reel and song.
+    const [account] = accounts.filter((a) => !promised(db, item, a) && !renderTaken(db, item, a)).sort((a, b) => counts.get(a.id) - counts.get(b.id) || a.username.localeCompare(b.username));
     if (!account) {
-      skipped.push(render.id);
+      skipped.push(item.renderId || item.code);
       continue;
     }
     counts.set(account.id, counts.get(account.id) + 1);
-    jobs.push({ render, account });
+    jobs.push({ item, account });
   }
-  if (!jobs.length) throw new UserError('Every ticked video was already posted to every account.');
+  return { jobs, skipped };
+}
 
+function insertPosts(db, jobs, status, caption, dueFor = () => null) {
+  const insert = db.q('INSERT INTO posts (render_id, account_id, status, caption, due_at, project_id, code, clip, created_at, variant_id) VALUES (?,?,?,?,?,?,?,?,?,?)');
+  for (const j of jobs) j.postId = insert.run(j.item.renderId, j.account.id, status, j.item.caption ?? caption, dueFor(j), j.item.projectId, j.item.code, j.item.clip || null, now(), j.item.variantId || null).lastInsertRowid;
+}
+
+/**
+ * Sends posts that are already written down as `queued`, one at a time, each in its own window.
+ * `done` resolves when the whole batch went out. Every outcome is written to the post's row.
+ */
+function send(studio, jobs, caption, { poster, cooldownMs = COOLDOWN_MS, openBrowser = null } = {}) {
+  const { db, dataDir } = studio;
+  // A poster handed in replaces the composer outright (tests); otherwise the composer picks
+  // real Chrome or the fake, from REEL_POSTER.
+  const post = poster || composer.pick().postVideo;
+  // Real Chrome windows are used when a way to open one is given, or when no poster was handed in and the composer is not the fake.
+  const real = Boolean(openBrowser) || (!poster && composer.pick() !== composer.fake);
+  const open = openBrowser || ((profileDir) => new InstagramBrowser({ profileDir, viewport: VIEWPORT }));
+  // One line for the poster: posts sent while it is busy join the end of it, and it works through them one by one.
+  for (const j of jobs) pending.push({ j, caption, post, real, open, cooldownMs });
+  if (drain) {
+    batch.total += jobs.length;
+    return drain;
+  }
   batch = { running: true, total: jobs.length, done: 0, failed: 0, current: null, startedAt: now() };
-  const done = (async () => {
-    for (const [i, j] of jobs.entries()) {
-      batch.current = { username: j.account.username, reel: j.render.reel_id };
-      const { lastInsertRowid: postId } = db
-        .prepare('INSERT INTO posts (render_id, account_id, created_at) VALUES (?,?,?)')
-        .run(j.render.id, j.account.id, now());
+  drain = (async () => {
+    while (pending.length) {
+      const { j, caption: batchCaption, post: poster1, real: real1, open: open1, cooldownMs: pause } = pending.shift();
+      const who = `@${j.account.username}`;
+      batch.current = { username: j.account.username, reel: j.item.reelId };
+      db.q("UPDATE posts SET status='posting' WHERE id=?").run(j.postId);
+      studio.changed?.();
+      let browser = null;
+      let result = null;
+      let failure = null;
       try {
-        const file = path.join(outputDir, j.render.output);
-        let result;
-        if (real) {
-          const browser = new InstagramBrowser({ profileDir: path.join(dataDir, j.account.profileDir), viewport: VIEWPORT });
+        const text = j.caption != null ? j.caption : j.item.caption ?? batchCaption;
+        if (real1) {
+          browser = open1(path.join(dataDir, j.account.profileDir));
+          metrics.hit(db, who, 'window_open', 1, j.item.projectId);
           const page = await browser.open();
           if (!(await browser.isLoggedIn().catch(() => false))) {
-            await browser.close().catch(() => {});
-            throw new UserError(`@${j.account.username} is not signed in any more. Remove the account and add it again.`);
+            throw new UserError(`${who} is not signed in any more. Remove the account and add it again.`);
           }
-          result = await post({ browser, page, videoPath: file, caption });
-          await browser.close().catch(() => {});
+          result = await poster1({ browser, page, videoPath: j.item.file, caption: text, username: j.account.username });
         } else {
-          result = await post({ videoPath: file, caption });
+          result = await poster1({ videoPath: j.item.file, caption: text, username: j.account.username });
         }
-        db.prepare('UPDATE posts SET media_code=?, permalink=?, error=NULL WHERE id=?').run(result.code || null, result.permalink || null, postId);
       } catch (err) {
+        failure = err;
+      } finally {
+        if (browser) await browser.close().catch(() => {});
+      }
+      if (failure) {
+        // Nothing went out: the post is failed, and may be tried again.
         batch.failed += 1;
-        db.prepare('UPDATE posts SET error=? WHERE id=?').run(`@${j.account.username}: ${err.message}`, postId);
+        metrics.hit(db, who, 'post_failed', 1, j.item.projectId);
+        db.q("UPDATE posts SET status='failed', error=? WHERE id=?").run(`${who}: ${failure.message || 'the post failed'}`, j.postId);
+      } else {
+        // The post went out. If its link could not be read, it still counts as posted, so it is never sent twice.
+        // If writing that down fails, the post is `unknown` (it is live; a person checks), never `failed`, which would invite a second post.
+        const code = result.code || `unverified-${j.postId}`;
+        const link = result.permalink || `https://www.instagram.com/${j.account.username}/`;
+        try {
+          db.q("UPDATE posts SET status='done', media_code=?, permalink=?, error=NULL WHERE id=?").run(code, link, j.postId);
+          metrics.hit(db, who, 'post', 1, j.item.projectId);
+        } catch (err) {
+          batch.failed += 1;
+          try {
+            db.q("UPDATE posts SET status='unknown', error=? WHERE id=?").run(`${who}: it went out, but could not be written down (${err.message}). Check Instagram before posting it again.`, j.postId);
+          } catch {}
+        }
       }
       batch.done += 1;
       batch.current = null;
-      if (i < jobs.length - 1) await new Promise((resolve) => setTimeout(resolve, cooldownMs));
+      studio.changed?.(); // the page learns each post as it lands
+      if (pending.length) await new Promise((resolve) => setTimeout(resolve, pause));
     }
+    // Cleared in the same tick as the loop's last look at `pending`, so a post sent a moment later starts a new run
+    // and is never left waiting for one that has already finished.
     batch.running = false;
+    drain = null;
   })();
-  done.catch(() => {
-    batch.running = false;
-  });
+  return drain;
+}
+
+/**
+ * Maps the ticked items onto the accounts and starts posting. Returns at once with the plan;
+ * `done` resolves when the whole batch went out (the route ignores it, tests await it).
+ */
+function postBatch(studio, job, opts = {}) {
+  const { db } = studio;
+  const accounts = accountsFor(db, job.accounts);
+  const items = resolveItems(studio, job);
+  if (!items.length) throw new UserError('Tick some finished videos first.');
+  const caption = String(job.caption || '').trim();
+  const { jobs, skipped } = assign(db, items, accounts);
+  if (!jobs.length) throw new UserError('Every ticked video was already posted to every account.');
+  // Every post is written down before anything goes out, so a stopped app leaves a clear trace.
+  insertPosts(db, jobs, 'queued', caption);
+  studio.changed?.();
+  const done = send(studio, jobs, caption, opts);
   return { queued: jobs.length, skipped, done };
+}
+
+/** Local time of day, in minutes, that scheduled posts start from on a new day. */
+const DAY_START = 9 * 60;
+
+/**
+ * Gives each item a time on an account: at least `everyMinutes` after that account's last
+ * scheduled post, and no more than `perDay` posts on any one local day (the rest roll to the
+ * next morning). Nothing is sent now; sendDue() sends each when its time comes.
+ */
+function schedulePosts(studio, job, { everyMinutes = 60, perDay = 3, at = now() } = {}) {
+  const { db } = studio;
+  const accounts = accountsFor(db, job.accounts);
+  const items = resolveItems(studio, job);
+  if (!items.length) throw new UserError('Nothing to schedule.');
+  const caption = String(job.caption || '').trim();
+  const { jobs, skipped } = assign(db, items, accounts);
+  const step = Math.max(1, everyMinutes) * 60000;
+  const last = new Map(accounts.map((a) => [a.id, db.q("SELECT MAX(due_at) AS t FROM posts WHERE account_id=? AND status='scheduled'").get(a.id).t || 0]));
+  const dayKey = (t) => new Date(t).toDateString();
+  const load = new Map(); // account id + day -> posts already on that day
+  const onDay = (a, t) => {
+    const key = `${a.id}|${dayKey(t)}`;
+    if (!load.has(key)) {
+      const start = new Date(t).setHours(0, 0, 0, 0);
+      load.set(key, db.q("SELECT COUNT(*) AS n FROM posts WHERE account_id=? AND due_at>=? AND due_at<? AND status IN ('scheduled','queued','posting','done')").get(a.id, start, start + 86400000).n);
+    }
+    return key;
+  };
+  const dueOf = new Map();
+  for (const j of jobs) {
+    let t = Math.max(at, last.get(j.account.id) ? last.get(j.account.id) + step : at);
+    for (;;) {
+      const key = onDay(j.account, t);
+      if (load.get(key) < Math.max(1, perDay)) {
+        load.set(key, load.get(key) + 1);
+        break;
+      }
+      const next = new Date(t);
+      next.setDate(next.getDate() + 1);
+      next.setHours(Math.floor(DAY_START / 60), DAY_START % 60, 0, 0);
+      t = next.getTime();
+    }
+    last.set(j.account.id, t);
+    dueOf.set(j, t);
+  }
+  insertPosts(db, jobs, 'scheduled', caption, (j) => dueOf.get(j));
+  studio.changed?.();
+  return { scheduled: jobs.length, skipped, times: jobs.map((j) => ({ code: j.item.code, username: j.account.username, dueAt: dueOf.get(j) })) };
+}
+
+/** Sends the scheduled posts whose time has come. Called on a timer; does nothing while a batch is going out. */
+function sendDue(studio, opts = {}) {
+  const { db } = studio;
+  if (batch.running || studio.closed) return null;
+  const rows = db
+    .q("SELECT p.id, p.render_id, p.variant_id, p.account_id, p.caption, p.project_id, p.code, p.clip, a.username, a.profile_dir AS profileDir FROM posts p JOIN accounts a ON a.id=p.account_id WHERE p.status='scheduled' AND p.due_at<=? ORDER BY p.due_at LIMIT 20")
+    .all(now());
+  const jobs = [];
+  for (const r of rows) {
+    const item = r.variant_id ? resolveItems(studio, { variants: [r.variant_id] })[0] : r.render_id ? resolveItems(studio, { renderIds: [r.render_id] })[0] : resolveItems(studio, { clips: [{ projectId: r.project_id, code: r.code }] })[0];
+    if (!item) {
+      db.q("UPDATE posts SET status='failed', error='The video is gone, so it was not posted.' WHERE id=?").run(r.id);
+      continue;
+    }
+    db.q("UPDATE posts SET status='queued' WHERE id=?").run(r.id);
+    jobs.push({ postId: r.id, item, account: { id: r.account_id, username: r.username, profileDir: r.profileDir }, caption: r.caption || '' });
+  }
+  return jobs.length ? send(studio, jobs, '', opts) : null;
 }
 
 /* ---------- what the page shows ---------- */
 
-function publishState(studio) {
+function publishState(studio, projectId = null) {
   const { db } = studio;
   return {
     accounts: listAccounts(db),
     videos: db
-      .prepare(
+      .q(
         `SELECT r.id, r.output, re.id AS reel_id, re.source, s.name AS song_name,
           (SELECT COUNT(*) FROM posts p WHERE p.render_id = r.id AND p.media_code IS NOT NULL) AS posted
          FROM renders r JOIN reels re ON re.id = r.reel_id JOIN songs s ON s.id = r.song_id
-         WHERE r.status = 'done' AND r.output IS NOT NULL
+         WHERE r.status = 'done' AND r.output IS NOT NULL AND (? IS NULL OR re.project_id = ?)
          ORDER BY r.finished_at DESC LIMIT 200`,
       )
-      .all(),
+      .all(projectId, projectId),
     posts: db
-      .prepare(
-        `SELECT p.id, p.render_id, p.account_id, a.username, p.media_code, p.permalink, p.error, p.created_at
-         FROM posts p JOIN accounts a ON a.id = p.account_id ORDER BY p.id DESC LIMIT 50`,
+      .q(
+        `SELECT p.id, p.render_id, p.variant_id, p.account_id, a.username, p.status, p.media_code, p.permalink, p.error, p.created_at, p.due_at, p.project_id, p.code
+         FROM posts p JOIN accounts a ON a.id = p.account_id WHERE (? IS NULL OR p.project_id = ?) ORDER BY p.id DESC LIMIT 50`,
       )
-      .all(),
+      .all(projectId, projectId),
     adding: addJob ? { since: addJob.since } : null,
     note,
     posting: batch.running ? { ...batch } : null,
   };
+}
+
+/**
+ * Posts that were waiting when the app stopped are marked failed (nothing went out; post again). One that was
+ * going out is `unknown`: it may be live, so it is never offered for a second post until a person has looked.
+ */
+function recover(db) {
+  const failed = db.q("UPDATE posts SET status='failed', error='The app stopped before this was posted. Tick the video and post it again.' WHERE status='queued'").run().changes;
+  const unknown = db.q("UPDATE posts SET status='unknown', error='The app stopped while this was going out. Check Instagram, then say whether it is there.' WHERE status='posting'").run().changes;
+  return failed + unknown;
+}/** A person has looked at Instagram: a post that was `unknown` went out (it counts as posted) or did not (it may be tried again). */
+function settle(db, id, posted) {
+  const row = db.q("SELECT id FROM posts WHERE id=? AND status='unknown'").get(Number(id));
+  if (!row) throw new UserError('That post is not waiting to be checked.');
+  if (posted) db.q("UPDATE posts SET status='done', media_code=?, error=NULL WHERE id=?").run(`checked-${row.id}`, row.id);
+  else db.q("UPDATE posts SET status='failed', error='Checked on Instagram: it was not posted.' WHERE id=?").run(row.id);
 }
 
 /** Closes a sign-in window that is still open, for the app shutting down. */
@@ -200,5 +398,7 @@ async function close() {
 let addJob = null; // the one open sign-in window, if any
 let note = null; // how the last add ended, for the page
 let batch = { running: false, total: 0, done: 0, failed: 0, current: null };
+let pending = []; // posts written down and waiting for the poster
+let drain = null; // the poster working through them, while there is something to do
 
-module.exports = { addAccount, cancelAddAccount, removeAccount, listAccounts, postBatch, publishState, close };
+module.exports = { addAccount, cancelAddAccount, removeAccount, listAccounts, accountsFor, coverage, postBatch, schedulePosts, sendDue, publishState, recover, settle, close };
