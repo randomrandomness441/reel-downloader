@@ -57,7 +57,7 @@ function dropNotHistory(db, where, args) {
  * (made with two songs, before the guard against it) would collide on record: the earliest is kept, the others are removed.
  */
 function keepOneHistory(db, where, args) {
-  const rows = db.q(`SELECT id, project_id, code, account_id FROM posts WHERE status IN ${HISTORY} AND render_id IS NOT NULL AND clip IS NULL AND (${where}) ORDER BY created_at, id`).all(...args);
+  const rows = db.q(`SELECT id, project_id, code, account_id FROM posts WHERE status IN ${HISTORY} AND render_id IS NOT NULL AND clip IS NULL AND (${where}) ORDER BY (status='done') DESC, created_at, id`).all(...args);
   const kept = new Set();
   for (const r of rows) {
     const key = `${r.project_id}|${r.code}|${r.account_id}`;

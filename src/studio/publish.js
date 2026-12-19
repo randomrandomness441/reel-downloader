@@ -166,14 +166,18 @@ function assign(db, items, accounts) {
   const counts = new Map(accounts.map((a) => [a.id, db.q(`SELECT COUNT(*) AS n FROM posts WHERE account_id=? AND ${LIVE}`).get(a.id).n]));
   const jobs = [];
   const skipped = [];
+  // What this batch has already given away: the posts are written only after this loop, so the database does not know them yet.
+  const given = new Set();
+  const key = (item, account) => `${item.projectId}|${item.code}|${account.id}`;
   for (const item of items) {
     // An edited video also stays off an account that already has another video made from the same reel and song.
-    const [account] = accounts.filter((a) => !promised(db, item, a) && !renderTaken(db, item, a)).sort((a, b) => counts.get(a.id) - counts.get(b.id) || a.username.localeCompare(b.username));
+    const [account] = accounts.filter((a) => !given.has(key(item, a)) && !promised(db, item, a) && !renderTaken(db, item, a)).sort((a, b) => counts.get(a.id) - counts.get(b.id) || a.username.localeCompare(b.username));
     if (!account) {
       skipped.push(item.renderId || item.code);
       continue;
     }
     counts.set(account.id, counts.get(account.id) + 1);
+    given.add(key(item, account));
     jobs.push({ item, account });
   }
   return { jobs, skipped };
@@ -208,6 +212,11 @@ function send(studio, jobs, caption, { poster, cooldownMs = COOLDOWN_MS, openBro
     while (pending.length) {
       const { j, caption: batchCaption, post: poster1, real: real1, open: open1, cooldownMs: pause } = pending.shift();
       const who = `@${j.account.username}`;
+      // Re-read before it goes out: a post deleted while it waited (its video was removed) or changed is not sent.
+      if (db.q('SELECT status FROM posts WHERE id=?').get(j.postId)?.status !== 'queued') {
+        batch.done += 1; // counted as handled, not sent
+        continue;
+      }
       batch.current = { username: j.account.username, reel: j.item.reelId };
       db.q("UPDATE posts SET status='posting' WHERE id=?").run(j.postId);
       studio.changed?.();
