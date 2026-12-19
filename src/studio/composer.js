@@ -103,7 +103,11 @@ async function postVideo({ browser, page, videoPath, caption, username }) {
   // 1. The + in the sidebar, and the Post option in its flyout.
   await step('the New post button', async () => {
     await page.getByRole('link', { name: 'New post' }).click({ timeout: STEP_MS });
-    await page.getByRole('link', { name: 'Post Post' }).click({ timeout: STEP_MS });
+    // Some accounts get a menu with a "Post" entry, others go straight to the "Create new post" window: take whichever shows up.
+    const menu = page.getByRole('link', { name: 'Post Post' });
+    const dialog = page.getByText('Create new post', { exact: true });
+    await Promise.race([menu.waitFor({ state: 'visible', timeout: STEP_MS }), dialog.waitFor({ state: 'visible', timeout: STEP_MS })]);
+    if (await menu.isVisible().catch(() => false)) await menu.click({ timeout: STEP_MS });
   });
 
   // 2. Hand the video over: the dialog's file input, or the chooser behind its button.
