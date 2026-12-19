@@ -145,8 +145,8 @@ const captionOf = (db, projectId, code) => db.q('SELECT caption FROM captions WH
 function coverage(studio, job, accounts) {
   const out = new Map();
   for (const item of resolveItems(studio, job)) {
-    const n = accounts.filter((a) => promised(studio.db, item, a)).length;
-    out.set(item.code, Math.min(out.get(item.code) ?? Infinity, n));
+    // How many of the reel's videos have gone out: the fewest posts any one of its videos has (a reel is done when each has one).
+    out.set(item.code, Math.min(out.get(item.code) ?? Infinity, livePosts(studio.db, item)));
   }
   return out;
 }
@@ -159,6 +159,13 @@ const LIVE = "(media_code IS NOT NULL OR status IN ('scheduled','queued','postin
  * it still counts.
  */
 const reelTaken = (db, item, account) => Boolean(db.q(`SELECT 1 FROM posts WHERE project_id=? AND code=? AND account_id=? AND ${LIVE}`).get(item.projectId, item.code, account.id));
+
+/** How many posts (done, or on their way) this very video has, on any account. A video goes out once. */
+function livePosts(db, item) {
+  if (item.variantId) return db.q(`SELECT COUNT(*) AS n FROM posts WHERE variant_id=? AND ${LIVE}`).get(item.variantId).n;
+  if (item.renderId) return db.q(`SELECT COUNT(*) AS n FROM posts WHERE render_id=? AND variant_id IS NULL AND ${LIVE}`).get(item.renderId).n;
+  return db.q(`SELECT COUNT(*) AS n FROM posts WHERE project_id=? AND code=? AND render_id IS NULL AND ${LIVE}`).get(item.projectId, item.code).n;
+}
 
 /** Has any video made from this item's render gone, or been promised, to this account? */
 function renderTaken(db, item, account) {
@@ -182,6 +189,11 @@ function assign(db, items, accounts) {
   const given = new Set();
   const key = (item, account) => `${item.projectId}|${item.code}|${account.id}`;
   for (const item of items) {
+    // A video that already went out (or is on its way) to any account is never sent again.
+    if (livePosts(db, item) > 0) {
+      skipped.push(item.renderId || item.code);
+      continue;
+    }
     // An edited video also stays off an account that already has another video made from the same reel and song.
     const [account] = accounts.filter((a) => !given.has(key(item, a)) && !promised(db, item, a) && !renderTaken(db, item, a)).sort((a, b) => counts.get(a.id) - counts.get(b.id) || a.username.localeCompare(b.username));
     if (!account) {

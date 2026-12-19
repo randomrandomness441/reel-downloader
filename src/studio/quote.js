@@ -202,10 +202,13 @@ async function apply(ctx, codes, { again = false, only = null, text: chosenText 
       try {
         for (const target of targets) {
           const have = new Map(db.q('SELECT * FROM variants WHERE render_id = ?').all(target.renderId).map((v) => [v.recipe, v]));
+          // One edited video per reel and style, whatever video it was made from: a reel already edited this way is left alone.
+          const editedElsewhere = new Set(db.q('SELECT recipe FROM variants WHERE project_id = ? AND code = ? AND render_id != ?').all(ctx.pid, code, target.renderId).map((v) => v.recipe));
           const info = await media.probe(target.file);
           for (const [k, recipeId] of recipes.entries()) {
             const row = have.get(recipeId);
             if (redo && !(row && redo.has(row.id))) continue;
+            if (!row && editedElsewhere.has(recipeId)) continue;
             const current = row && fs.existsSync(path.join(outputDir, row.file)) && fs.statSync(target.file).mtimeMs <= row.at + 50;
             if (row && current && !again && !redo) continue; // already edited, and the video has not been made again since
             const n = row ? row.n : 0;
