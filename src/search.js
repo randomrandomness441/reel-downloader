@@ -1,6 +1,7 @@
 'use strict';
 
 const { wait, rand, randInt, abortError, parseCount } = require('./util');
+const { whoIsIn } = require('./studio/composer');
 const { harvestMedia, mergeReel, domScan, domSnapshot, embeddedMedia, codeToPk } = require('./harvest');
 
 class LoginRequiredError extends Error {}
@@ -136,8 +137,9 @@ function lookupFromDom() {
  * from what Instagram shipped in the page, what the page then fetches for
  * itself, and last what it simply displays.
  */
-async function lookupReel(page, baseUrl, code, signal, diag, kind = 'reel') {
+async function lookupReel(page, baseUrl, code, signal, diag, kind = 'reel', hit = () => {}) {
   const pk = codeToPk(code);
+  hit('lookup');
   if (pk) {
     const info = await withTimeout(page.evaluate(fetchPostInfo, pk), 20000, null);
     if (info && info.json) {
@@ -152,6 +154,7 @@ async function lookupReel(page, baseUrl, code, signal, diag, kind = 'reel') {
   }
 
   // The post is opened in a second tab, so the results page stays exactly where it is.
+  hit('page_open');
   const tab = await page.context().newPage();
   const fetched = new Map();
   let refused = false;
@@ -219,7 +222,7 @@ async function lookupReel(page, baseUrl, code, signal, diag, kind = 'reel') {
 }
 
 /** Scroll a little, check what turned up, and repeat until enough reels passed. */
-async function searchHashtag({ page, baseUrl, tag, job, store, emit, signal, pacing, diag, checked }) {
+async function searchHashtag({ page, baseUrl, tag, job, store, emit, signal, pacing, diag, checked, hit = () => {}, onWho = null }) {
   const found = new Map();
   const add = (item, source) => found.set(item.code, mergeReel(found.get(item.code) || null, item, source));
   const passes = (reel) => reel.views != null && reel.views >= job.minViews;
@@ -228,7 +231,7 @@ async function searchHashtag({ page, baseUrl, tag, job, store, emit, signal, pac
     const known = store.get(reel.code);
     return Boolean(known && known.videoUrl && known.videoWidth != null);
   };
-  const keptFor = () => store.list().filter((reel) => reel.hashtags.includes(tag)).length;
+  const keptFor = () => store.countTag(tag);
 
   // Whatever the page fetches, or ships inside its own HTML, is read in passing at no extra cost.
   const onResponse = async (response) => {
@@ -292,7 +295,7 @@ async function searchHashtag({ page, baseUrl, tag, job, store, emit, signal, pac
         await wait(rest, signal);
       }
       const reel = queue[i];
-      const info = await lookupReel(page, baseUrl, reel.code, signal, diag, reel.kind);
+      const info = await lookupReel(page, baseUrl, reel.code, signal, diag, reel.kind, hit);
       stats.lookedUp += 1;
       done += 1;
       if (info) {
@@ -311,6 +314,7 @@ async function searchHashtag({ page, baseUrl, tag, job, store, emit, signal, pac
 
   emit({ type: 'status', phase: 'search', tag, message: `Loading #${tag}` });
   try {
+    hit('page_open');
     await page.goto(`${baseUrl}/explore/tags/${encodeURIComponent(tag)}/`, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await detectBlock(page);
     await withTimeout(page.keyboard.press('Escape').catch(() => {}), 5000, null);
@@ -320,6 +324,11 @@ async function searchHashtag({ page, baseUrl, tag, job, store, emit, signal, pac
       () => false,
     );
     await scan();
+    // Which account this is, read once from the page, so the activity list can name it.
+    if (onWho) {
+      const who = await withTimeout(whoIsIn(page).catch(() => null), 3000, null);
+      if (who) onWho(who);
+    }
     diag?.notePage('hashtag', await withTimeout(page.evaluate(domSnapshot).catch(() => null), 10000, null));
     publish();
     if (!hasTiles && found.size === 0) {
@@ -333,6 +342,7 @@ async function searchHashtag({ page, baseUrl, tag, job, store, emit, signal, pac
     const oneScroll = async () => {
       const before = found.size;
       scrolls += 1;
+      hit('scroll');
       await withTimeout(page.evaluate(scrollStep).catch(() => false), 10000, false);
       let fresh = false;
       // Lazy loading can be slow: look twice before calling a scroll empty.
@@ -393,7 +403,7 @@ async function runSearch(job, deps) {
   const checked = new Map(); // shortcode -> view count, for every hashtag of this search
   for (const [index, tag] of job.hashtags.entries()) {
     if (signal.aborted) throw abortError();
-    await searchHashtag({ page, baseUrl: browser.baseUrl, tag, job, store, emit, signal, pacing, diag: deps.diag || null, checked });
+    await searchHashtag({ page, baseUrl: browser.baseUrl, tag, job, store, emit, signal, pacing, diag: deps.diag || null, checked, hit: deps.hit, onWho: deps.onWho });
     if (index < job.hashtags.length - 1) {
       const rest = rand(...pacing.tagCooldown);
       emit({ type: 'status', phase: 'search', message: `Resting ${secs(rest)} before the next hashtag` });

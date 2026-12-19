@@ -168,10 +168,10 @@ async function voiceActivity(vocals, duration, opts) {
  * How one reel and one song part fit together. R = reel length, S = song part length.
  *   S ≥ R + 1s        extend: the whole song; photos and lyrics fill S − R
  *   |S − R| < 1s      exact:  the shorter of the two
- *   R − S ≤ 3s        trim:   the reel is cut to the song
+ *   R − S ≤ 3s        trim:   the reel is cut to the song (any longer reel too, when `cutLong` is on)
  *   otherwise         skip
  */
-function planTiming(reelSecs, songSecs, startOffset = 0) {
+function planTiming(reelSecs, songSecs, startOffset = 0, { cutLong = false } = {}) {
   const S = songSecs - startOffset;
   const R = reelSecs;
   if (!(R > 1)) return { status: 'skipped', reason: 'the reel is too short' };
@@ -181,7 +181,7 @@ function planTiming(reelSecs, songSecs, startOffset = 0) {
     const d = Math.min(R, S);
     return { status: 'pending', mode: 'exact', duration: d, reelPart: d };
   }
-  if (R - S <= LIMIT_LONGER_REEL) return { status: 'pending', mode: 'trim', duration: S, reelPart: S };
+  if (cutLong || R - S <= LIMIT_LONGER_REEL) return { status: 'pending', mode: 'trim', duration: S, reelPart: S };
   return {
     status: 'skipped',
     reason: `the reel is ${(R - S).toFixed(1)}s longer than the song part (limit ${LIMIT_LONGER_REEL}s)`,
@@ -267,9 +267,9 @@ async function renderLyricCards(lines, dir) {
   const { chromium } = require('playwright');
   let browser;
   try {
-    browser = await chromium.launch({ channel: 'chrome', headless: true });
+    browser = await chromium.launch({ channel: 'chrome', chromiumSandbox: true, headless: true });
   } catch {
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({ chromiumSandbox: true, headless: true });
   }
   try {
     const page = await browser.newPage({ viewport: { width: W, height: H } });
@@ -513,6 +513,7 @@ module.exports = {
   Cancelled,
   SUNG_ACTIVITY,
   run,
+  ffmpeg,
   killAll,
   probe,
   reelLength,

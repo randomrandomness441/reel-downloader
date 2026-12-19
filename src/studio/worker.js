@@ -43,12 +43,22 @@ function inside(root, rel) {
 }
 
 class Studio {
-  constructor({ dataDir, downloadDir, outputDir, bus }) {
+  /**
+   * `db`: a shared database (the app owns it); without one the studio opens and owns its own.
+   * `projects`: where each project's files are read from. `codeOf(projectId, fileName)`: the shortcode
+   * a downloaded file belongs to. `hooks`: { arrived(pid, code), rendered(pid, code) }, set by the app.
+   */
+  constructor({ dataDir, downloadDir, outputDir, bus, db = null, codeOf = null, projects = null }) {
     this.dataDir = path.resolve(dataDir);
     this.downloadDir = path.resolve(downloadDir);
     this.outputDir = path.resolve(outputDir);
     this.bus = bus;
-    this.db = openDb(path.join(this.dataDir, 'studio.db'));
+    this.ownsDb = !db;
+    this.db = db || openDb(path.join(this.dataDir, 'studio.db'));
+    this.codeOf = codeOf || (() => null);
+    this.projects = projects || { all: () => [{ id: 1, slug: 'reel-remix' }], dir: () => this.downloadDir, rel: (_p, name) => name };
+    this.hooks = { arrived() {}, rendered() {} };
+    this.ingesting = null;
     this.dirs = {
       songs: path.join(this.dataDir, 'songs'),
       photos: path.join(this.dataDir, 'photos'),
@@ -71,27 +81,33 @@ class Studio {
   reconcile() {
     const db = this.db;
     tx(db, () => {
-      db.prepare("UPDATE reels SET stage='new' WHERE stage='separating'").run();
-      db.prepare("UPDATE renders SET status='pending' WHERE status='rendering'").run();
-      for (const r of db.prepare("SELECT id, vocals FROM reels WHERE stage='ready' AND has_audio=1").all()) {
-        if (!r.vocals || !fs.existsSync(path.join(this.dataDir, r.vocals))) db.prepare("UPDATE reels SET stage='new', vocals=NULL WHERE id=?").run(r.id);
+      db.q("UPDATE reels SET stage='new' WHERE stage='separating'").run();
+      db.q("UPDATE renders SET status='pending' WHERE status='rendering'").run();
+      for (const r of db.q("SELECT id, vocals FROM reels WHERE stage='ready' AND has_audio=1").all()) {
+        if (!r.vocals || !fs.existsSync(path.join(this.dataDir, r.vocals))) db.q("UPDATE reels SET stage='new', vocals=NULL WHERE id=?").run(r.id);
       }
-      for (const r of db.prepare("SELECT id, output FROM renders WHERE status='done'").all()) {
+      for (const r of db.q("SELECT id, output FROM renders WHERE status='done'").all()) {
         if (!r.output || !fs.existsSync(path.join(this.outputDir, r.output))) {
-          db.prepare("UPDATE renders SET status='pending', output=NULL, attempts=0 WHERE id=?").run(r.id);
+          db.q("UPDATE renders SET status='pending', output=NULL, attempts=0 WHERE id=?").run(r.id);
         }
       }
     });
     fs.rmSync(this.dirs.work, { recursive: true, force: true });
     fs.mkdirSync(this.dirs.work, { recursive: true });
     // Half-written outputs and files no row points at.
-    const known = new Set(db.prepare('SELECT output FROM renders WHERE output IS NOT NULL').all().map((r) => r.output));
+    const known = new Set(db.q('SELECT output FROM renders WHERE output IS NOT NULL').all().map((r) => r.output));
+    const edited = new Set(db.q('SELECT file FROM variants').all().map((v) => v.file));
     for (const reelDir of fs.existsSync(this.outputDir) ? fs.readdirSync(this.outputDir) : []) {
       const dir = path.join(this.outputDir, reelDir);
       if (!fs.statSync(dir).isDirectory()) continue;
       for (const name of fs.readdirSync(dir)) {
         const rel = `${reelDir}/${name}`;
         if (name.includes('.part.') || (name.endsWith('.mp4') && !known.has(rel))) fs.rmSync(path.join(dir, name), { force: true });
+      }
+      // Edited videos no row points at, and half-written ones.
+      const vdir = path.join(dir, 'variants');
+      for (const name of fs.existsSync(vdir) ? fs.readdirSync(vdir) : []) {
+        if (name.startsWith('.quote-') || (name.endsWith('.mp4') && !edited.has(`${reelDir}/variants/${name}`))) fs.rmSync(path.join(vdir, name), { force: true });
       }
     }
   }
@@ -113,7 +129,7 @@ class Studio {
       try {
         worked = await this.step();
       } catch (err) {
-        console.error('studio:', err);
+        if (!this.closed) console.error('studio:', err); // a step cut short by closing is not an error
       }
       if (this.closed) break;
       if (!worked) {
@@ -173,13 +189,33 @@ class Studio {
 
   /* ---------- 1. ingest ---------- */
 
-  async ingest() {
-    if (!fs.existsSync(this.downloadDir)) return;
+  /** Looks at the downloads folder. Callers that arrive while a look is under way share it. */
+  ingest() {
+    if (!this.ingesting) this.ingesting = this.scanDownloads().finally(() => (this.ingesting = null));
+    return this.ingesting;
+  }
+
+  async scanDownloads() {
+    for (const project of this.projects.all()) await this.scanProject(project);
+  }
+
+  /** Does this project's Make step cut a reel that is longer than the song down to the song? */
+  cutLong(projectId) {
+    const project = this.projects.get ? this.projects.get(projectId) : null;
+    const inst = project && project.flow ? project.flow.find((i) => i.step === 'make') : null;
+    return Boolean(inst && inst.config && inst.config.cutLong);
+  }
+
+  async scanProject(project) {
+    const dir = this.projects.dir(project);
+    if (!fs.existsSync(dir)) return;
     const db = this.db;
     const seen = new Set();
-    for (const name of fs.readdirSync(this.downloadDir)) {
+    // One read of what is known, instead of one query per file.
+    const known = new Map(db.q('SELECT id, source, file_size, file_mtime, stage, vocals, code FROM reels WHERE project_id=?').all(project.id).map((r) => [r.id, r]));
+    for (const name of fs.readdirSync(dir)) {
       if (name.startsWith('.') || !VIDEO_EXT.test(name)) continue;
-      const file = path.join(this.downloadDir, name);
+      const file = path.join(dir, name);
       let stat;
       try {
         stat = fs.statSync(file);
@@ -187,34 +223,43 @@ class Studio {
         continue;
       }
       if (!stat.isFile() || stat.size < 10 * 1024) continue;
-      const id = safeId(name);
+      const source = this.projects.rel(project, name); // stored relative to the downloads folder
+      const id = safeId(source);
       seen.add(id);
-      const row = db.prepare('SELECT * FROM reels WHERE id=?').get(id);
+      const row = known.get(id);
       const mtime = Math.round(stat.mtimeMs);
+      // A file nobody found on Instagram is an item of its own, named after its id.
+      const found = this.codeOf(project.id, name);
+      const code = found || `f_${id}`;
       if (!row) {
         // A new reel starts muted (the song replaces its sound) and waits to be picked. Its
         // length and size are read now, so it can be listed before anything is made from it.
         const info = await media.probe(file).catch(() => null);
-        db.prepare("INSERT INTO reels (id, source, file_size, file_mtime, voice_mode, duration, width, height, added_at, updated_at) VALUES (?,?,?,?,'mute',?,?,?,?,?)").run(
-          id, name, stat.size, mtime, info ? media.reelLength(info) : null, info ? info.width : null, info ? info.height : null, now(), now(),
+        db.q("INSERT INTO reels (id, project_id, source, code, file_size, file_mtime, voice_mode, duration, width, height, added_at, updated_at) VALUES (?,?,?,?,?,?,'mute',?,?,?,?,?)").run(
+          id, project.id, source, code, stat.size, mtime, info ? media.reelLength(info) : null, info ? info.width : null, info ? info.height : null, now(), now(),
         );
+        if (!found) this.hooks.arrived(project.id, code);
         this.changed();
-      } else if (row.file_size !== stat.size || row.file_mtime !== mtime || row.source !== name || row.stage === 'missing') {
+      } else if (row.file_size !== stat.size || row.file_mtime !== mtime || row.source !== source || row.stage === 'missing') {
         // The file was replaced: everything made from it is out of date.
         if (row.vocals) fs.rmSync(path.join(this.dataDir, row.vocals), { force: true });
         const info = await media.probe(file).catch(() => null);
-        db.prepare("UPDATE reels SET source=?, file_size=?, file_mtime=?, rev=rev+1, stage='new', vocals=NULL, duration=?, width=?, height=?, attempts=0, error=NULL, updated_at=? WHERE id=?").run(
-          name, stat.size, mtime, info ? media.reelLength(info) : null, info ? info.width : null, info ? info.height : null, now(), id,
+        db.q("UPDATE reels SET source=?, code=COALESCE(?, code), file_size=?, file_mtime=?, rev=rev+1, stage='new', vocals=NULL, duration=?, width=?, height=?, attempts=0, error=NULL, updated_at=? WHERE id=?").run(
+          source, code, stat.size, mtime, info ? media.reelLength(info) : null, info ? info.width : null, info ? info.height : null, now(), id,
         );
+        this.changed();
+      } else if (!row.code) {
+        db.q('UPDATE reels SET code=? WHERE id=?').run(code, id);
+        if (!found) this.hooks.arrived(project.id, code);
         this.changed();
       }
     }
     // Reels whose file is gone: keep finished videos, drop what was still waiting.
-    for (const row of db.prepare("SELECT id FROM reels WHERE stage!='missing'").all()) {
-      if (seen.has(row.id)) continue;
+    for (const row of known.values()) {
+      if (row.stage === 'missing' || seen.has(row.id)) continue;
       tx(db, () => {
-        db.prepare("UPDATE reels SET stage='missing', error='the video file is gone from downloads/', updated_at=? WHERE id=?").run(now(), row.id);
-        db.prepare("DELETE FROM renders WHERE reel_id=? AND status IN ('pending','skipped','failed')").run(row.id);
+        db.q("UPDATE reels SET stage='missing', error='the video file is gone from downloads/', updated_at=? WHERE id=?").run(now(), row.id);
+        db.q("DELETE FROM renders WHERE reel_id=? AND status IN ('pending','skipped','failed')").run(row.id);
       });
       this.changed();
     }
@@ -224,11 +269,11 @@ class Studio {
 
   async separateNext() {
     const db = this.db;
-    const reel = db.prepare("SELECT * FROM reels WHERE stage='new' AND queued=1 AND attempts<? ORDER BY added_at LIMIT 1").get(MAX_ATTEMPTS);
+    const reel = db.q("SELECT * FROM reels WHERE stage='new' AND queued=1 AND attempts<? ORDER BY added_at LIMIT 1").get(MAX_ATTEMPTS);
     if (!reel) return false;
     const controller = new AbortController();
     this.current = { kind: 'reel', id: reel.id, controller, startedAt: now(), text: 'reading' };
-    db.prepare("UPDATE reels SET stage='separating', attempts=attempts+1, error=NULL, updated_at=? WHERE id=?").run(now(), reel.id);
+    db.q("UPDATE reels SET stage='separating', attempts=attempts+1, error=NULL, updated_at=? WHERE id=?").run(now(), reel.id);
     this.changed();
     const source = inside(this.downloadDir, reel.source);
     const opts = { signal: controller.signal };
@@ -245,17 +290,17 @@ class Studio {
         await media.separateVoice(source, vocals, path.join(this.dirs.work, `sep-${reel.id}`), { signal: controller.signal, log: (t) => this.progress(t) });
         activity = await media.voiceActivity(vocals, duration, opts);
       }
-      const current = db.prepare('SELECT rev FROM reels WHERE id=?').get(reel.id);
+      const current = db.q('SELECT rev FROM reels WHERE id=?').get(reel.id);
       if (!current || current.rev !== reel.rev) return true; // replaced while we worked
-      db.prepare("UPDATE reels SET stage='ready', duration=?, width=?, height=?, has_audio=?, vocals=?, voice_activity=?, error=NULL, updated_at=? WHERE id=?").run(
+      db.q("UPDATE reels SET stage='ready', duration=?, width=?, height=?, has_audio=?, vocals=?, voice_activity=?, error=NULL, updated_at=? WHERE id=?").run(
         duration, info.width, info.height, info.hasAudio ? 1 : 0, vocalsRel, activity, now(), reel.id,
       );
     } catch (err) {
       if (err instanceof media.Cancelled) {
-        if (!this.closed) db.prepare("UPDATE reels SET stage='new', attempts=MAX(0, attempts-1) WHERE id=? AND stage='separating'").run(reel.id);
+        if (!this.closed) db.q("UPDATE reels SET stage='new', attempts=MAX(0, attempts-1) WHERE id=? AND stage='separating'").run(reel.id);
       } else {
-        db.prepare("UPDATE reels SET stage=CASE WHEN attempts>=? THEN 'failed' ELSE 'new' END, error=?, updated_at=? WHERE id=?").run(MAX_ATTEMPTS, err.message, now(), reel.id);
-        if (/not installed/.test(err.message)) db.prepare("UPDATE reels SET stage='failed' WHERE id=?").run(reel.id);
+        db.q("UPDATE reels SET stage=CASE WHEN attempts>=? THEN 'failed' ELSE 'new' END, error=?, updated_at=? WHERE id=?").run(MAX_ATTEMPTS, err.message, now(), reel.id);
+        if (/not installed/.test(err.message)) db.q("UPDATE reels SET stage='failed' WHERE id=?").run(reel.id);
       }
     } finally {
       this.current = null;
@@ -268,27 +313,29 @@ class Studio {
 
   plan() {
     const db = this.db;
-    const reels = db.prepare("SELECT * FROM reels WHERE stage='ready' AND queued=1").all();
-    const songs = db.prepare('SELECT * FROM songs').all();
-    if (!reels.length || !songs.length) return;
-    const existing = new Map(db.prepare('SELECT id, reel_id, song_id, reel_rev, song_rev FROM renders').all().map((r) => [`${r.reel_id}|${r.song_id}`, r]));
+    const reels = db.q("SELECT * FROM reels WHERE stage='ready' AND queued=1").all();
+    const songsBy = new Map();
+    for (const song of db.q('SELECT * FROM songs').all()) songsBy.set(song.project_id, [...(songsBy.get(song.project_id) || []), song]);
+    if (!reels.length || !songsBy.size) return;
+    const existing = new Map(db.q('SELECT id, reel_id, song_id, reel_rev, song_rev, status FROM renders').all().map((r) => [`${r.reel_id}|${r.song_id}`, r]));
     let changed = false;
     tx(db, () => {
       for (const reel of reels) {
-        for (const song of songs) {
+        for (const song of songsBy.get(reel.project_id) || []) {
           const row = existing.get(`${reel.id}|${song.id}`);
-          if (row && row.reel_rev === reel.rev && row.song_rev === song.rev) continue;
-          const p = media.planTiming(reel.duration, song.duration, song.start_offset);
+          const p = media.planTiming(reel.duration, song.duration, song.start_offset, { cutLong: this.cutLong(reel.project_id) });
+          // Nothing to do, unless a reel that was too long now fits (the project's setting changed).
+          if (row && row.reel_rev === reel.rev && row.song_rev === song.rev && !(row.status === 'skipped' && p.status !== 'skipped')) continue;
           const mode = p.mode || null;
           const outDuration = p.duration || null;
           const reason = p.reason || null;
           if (row) {
             // Out of date: plan again. The old video stays until the new one replaces it.
-            db.prepare('UPDATE renders SET status=?, mode=?, out_duration=?, reason=?, error=NULL, attempts=0, reel_rev=?, song_rev=?, started_at=NULL, finished_at=NULL WHERE id=?').run(
+            db.q('UPDATE renders SET status=?, mode=?, out_duration=?, reason=?, error=NULL, attempts=0, reel_rev=?, song_rev=?, started_at=NULL, finished_at=NULL WHERE id=?').run(
               p.status, mode, outDuration, reason, reel.rev, song.rev, row.id,
             );
           } else {
-            db.prepare('INSERT INTO renders (reel_id, song_id, status, mode, out_duration, reason, seed, reel_rev, song_rev, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)').run(
+            db.q('INSERT INTO renders (reel_id, song_id, status, mode, out_duration, reason, seed, reel_rev, song_rev, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)').run(
               reel.id, song.id, p.status, mode, outDuration, reason, seed(), reel.rev, song.rev, now(),
             );
           }
@@ -304,21 +351,21 @@ class Studio {
   async renderNext() {
     const db = this.db;
     const job = db
-      .prepare(
+      .q(
         "UPDATE renders SET status='rendering', started_at=?, attempts=attempts+1, error=NULL WHERE id=(SELECT id FROM renders WHERE status='pending' AND attempts<? ORDER BY id LIMIT 1) RETURNING *",
       )
       .get(now(), MAX_ATTEMPTS);
     if (!job) return false;
-    const reel = db.prepare('SELECT * FROM reels WHERE id=?').get(job.reel_id);
-    const song = db.prepare('SELECT * FROM songs WHERE id=?').get(job.song_id);
+    const reel = db.q('SELECT * FROM reels WHERE id=?').get(job.reel_id);
+    const song = db.q('SELECT * FROM songs WHERE id=?').get(job.song_id);
     const controller = new AbortController();
     this.current = { kind: 'render', id: job.id, songId: job.song_id, reelId: job.reel_id, controller, startedAt: now(), text: 'starting' };
     this.changed();
     const rel = `${reel.id}/${reel.id}__${slug(song.name)}-s${song.id}r${song.rev}v${reel.rev}.mp4`;
     try {
-      const plan = media.planTiming(reel.duration, song.duration, song.start_offset);
+      const plan = media.planTiming(reel.duration, song.duration, song.start_offset, { cutLong: this.cutLong(reel.project_id) });
       if (plan.status !== 'pending') throw new Error(plan.reason);
-      const photos = db.prepare('SELECT file FROM photos ORDER BY id').all().map((p) => inside(this.dataDir, p.file));
+      const photos = db.q('SELECT file FROM photos WHERE project_id=? ORDER BY id').all(reel.project_id).map((p) => inside(this.dataDir, p.file));
       const useVoice = reel.has_audio && reel.vocals && reel.voice_mode === 'keep';
       await media.renderJob(
         {
@@ -340,26 +387,40 @@ class Studio {
         { signal: controller.signal, progress: (t) => this.progress(t) },
       );
       // Save only if neither side changed while it rendered.
-      const fresh = db.prepare('SELECT r.reel_rev, r.song_rev, r.output, re.rev AS reel_now, s.rev AS song_now FROM renders r JOIN reels re ON re.id=r.reel_id JOIN songs s ON s.id=r.song_id WHERE r.id=?').get(job.id);
+      const fresh = db.q('SELECT r.reel_rev, r.song_rev, r.output, re.rev AS reel_now, s.rev AS song_now FROM renders r JOIN reels re ON re.id=r.reel_id JOIN songs s ON s.id=r.song_id WHERE r.id=?').get(job.id);
       if (!fresh || fresh.reel_rev !== job.reel_rev || fresh.song_rev !== job.song_rev || fresh.reel_now !== reel.rev || fresh.song_now !== song.rev) {
         fs.rmSync(inside(this.outputDir, rel), { force: true });
         return true;
       }
-      db.prepare("UPDATE renders SET status='done', mode=?, out_duration=?, output=?, finished_at=?, error=NULL WHERE id=?").run(plan.mode, plan.duration, rel, now(), job.id);
+      db.q("UPDATE renders SET status='done', mode=?, out_duration=?, output=?, finished_at=?, error=NULL WHERE id=?").run(plan.mode, plan.duration, rel, now(), job.id);
+      if (reel.code) this.hooks.rendered(reel.project_id, reel.code);
       if (fresh.output && fresh.output !== rel) fs.rmSync(inside(this.outputDir, fresh.output), { force: true });
+      if (fresh.output) this.dropVariants(job.id); // the video was made again: edited videos of the old one are stale
     } catch (err) {
       fs.rmSync(inside(this.outputDir, rel), { force: true });
       if (err instanceof media.Cancelled) {
-        if (!this.closed) db.prepare("UPDATE renders SET status='pending', attempts=MAX(0, attempts-1) WHERE id=? AND status='rendering'").run(job.id);
+        if (!this.closed) db.q("UPDATE renders SET status='pending', attempts=MAX(0, attempts-1) WHERE id=? AND status='rendering'").run(job.id);
       } else {
         console.error(`render ${job.id} failed:`, err.message);
-        db.prepare("UPDATE renders SET status='failed', error=?, finished_at=? WHERE id=?").run(err.message, now(), job.id);
+        db.q("UPDATE renders SET status='failed', error=?, finished_at=? WHERE id=?").run(err.message, now(), job.id);
       }
     } finally {
       this.current = null;
       this.changed();
     }
     return true;
+  }
+
+  /** Throws away the edited videos of one made video: their rows (and any scheduled posts of them), then their files. */
+  dropVariants(renderId) {
+    const rows = this.db.q('SELECT id, file FROM variants WHERE render_id=?').all(renderId);
+    tx(this.db, () => {
+      for (const v of rows) {
+        this.db.q("DELETE FROM posts WHERE variant_id=? AND status IN ('scheduled','queued')").run(v.id);
+        this.db.q('DELETE FROM variants WHERE id=?').run(v.id);
+      }
+    });
+    for (const v of rows) fs.rmSync(inside(this.outputDir, v.file), { force: true });
   }
 
   /** Stops the running job if it belongs to this song or reel. */
@@ -376,7 +437,7 @@ class Studio {
     const db = this.db;
     let count = 0;
     tx(db, () => {
-      for (const id of new Set(ids)) count += db.prepare('UPDATE reels SET queued=1 WHERE id=? AND queued=0').run(String(id)).changes;
+      for (const id of new Set(ids)) count += db.q('UPDATE reels SET queued=1 WHERE id=? AND queued=0').run(String(id)).changes;
     });
     if (count) {
       this.changed();
@@ -385,25 +446,65 @@ class Studio {
     return count;
   }
 
-  state() {
+  /**
+   * Puts the reels with these shortcodes into the pipeline, once their files have been seen.
+   * Returns { queued: how many are now in it, missing: the shortcodes with no file here }.
+   */
+  async queueCodes(codes, projectId = 1) {
+    await this.ingest();
     const db = this.db;
-    const reels = db.prepare('SELECT id, source, duration, width, height, has_audio, voice_activity, voice_mode, queued, stage, attempts, error, added_at FROM reels ORDER BY added_at DESC').all();
-    const songs = db.prepare('SELECT id, name, file, duration, start_offset, volume, lyrics, rev, created_at FROM songs ORDER BY id').all();
-    const photos = db.prepare('SELECT id, file, width, height FROM photos ORDER BY id DESC').all();
+    const wanted = [...new Set(codes)];
+    const missing = [];
+    let queued = 0;
+    tx(db, () => {
+      for (const code of wanted) {
+        const row = db.q("SELECT id, queued FROM reels WHERE project_id=? AND code=? AND stage!='missing'").get(projectId, code);
+        if (!row) missing.push(code);
+        else {
+          queued += 1;
+          if (!row.queued) db.q('UPDATE reels SET queued=1 WHERE id=?').run(row.id);
+        }
+      }
+    });
+    if (queued) {
+      this.changed();
+      this.wake();
+    }
+    return { queued, missing };
+  }
+
+  /** The file of a reel of a project, found by its shortcode (null when it is not here). */
+  async fileOf(projectId, code) {
+    await this.ingest();
+    const row = this.db.q("SELECT source FROM reels WHERE project_id=? AND code=? AND stage!='missing'").get(projectId, code);
+    return row ? inside(this.downloadDir, row.source) : null;
+  }
+
+  /** How many songs there are: a reel cannot be made without one. */
+  songCount(projectId = 1) {
+    return this.db.q('SELECT COUNT(*) AS n FROM songs WHERE project_id=?').get(projectId).n;
+  }
+
+  state(projectId = 1) {
+    const db = this.db;
+    const reels = db.q('SELECT id, code, source, duration, width, height, has_audio, voice_activity, voice_mode, queued, stage, attempts, error, added_at FROM reels WHERE project_id=? ORDER BY added_at DESC').all(projectId);
+    const songs = db.q('SELECT id, name, file, duration, start_offset, volume, lyrics, rev, created_at FROM songs WHERE project_id=? ORDER BY id').all(projectId);
+    const photos = db.q('SELECT id, file, width, height FROM photos WHERE project_id=? ORDER BY id DESC').all(projectId);
     const renders = db
-      .prepare(
+      .q(
         `SELECT r.id, r.reel_id, r.song_id, s.name AS song_name, r.status, r.mode, r.out_duration, r.reason, r.output, r.error, r.finished_at,
                 (r.reel_rev != re.rev OR r.song_rev != s.rev) AS stale
          FROM renders r JOIN reels re ON re.id=r.reel_id JOIN songs s ON s.id=r.song_id
+         WHERE re.project_id=?
          ORDER BY COALESCE(r.finished_at, 0) DESC, r.id DESC`,
       )
-      .all();
+      .all(projectId);
     const counts = {};
     for (const r of renders) counts[r.status] = (counts[r.status] || 0) + 1;
     // For a reel that was not picked yet: does a song fit it?
     for (const reel of reels) {
       if (reel.queued || reel.duration == null) continue;
-      const plans = songs.map((song) => media.planTiming(reel.duration, song.duration, song.start_offset));
+      const plans = songs.map((song) => media.planTiming(reel.duration, song.duration, song.start_offset, { cutLong: this.cutLong(projectId) }));
       reel.fits = plans.some((p) => p.status !== 'skipped');
       reel.fitReason = songs.length && !reel.fits ? plans[0].reason : null;
     }
@@ -412,7 +513,7 @@ class Studio {
 
   /* ---------- changes from the UI ---------- */
 
-  async addSong(tmpFile, { name, ext, startOffset = 0, volume = 1 }) {
+  async addSong(tmpFile, { name, ext, startOffset = 0, volume = 1, projectId = 1 }) {
     if (!SONG_EXT.has(ext)) throw new UserError(`Songs must be ${[...SONG_EXT].join(', ')}`);
     const info = await media.probe(tmpFile).catch(() => null);
     const duration = info && info.hasAudio ? media.songLength(info) : null;
@@ -422,15 +523,15 @@ class Studio {
     const start = clampNum(startOffset, 0, Math.max(0, duration - 1), 0);
     const vol = clampNum(volume, 0.05, 4, 1);
     const id = this.db
-      .prepare('INSERT INTO songs (name, file, duration, start_offset, volume, created_at, updated_at) VALUES (?,?,?,?,?,?,?) RETURNING id')
-      .get(String(name || 'Song').slice(0, 80), rel, duration, start, vol, now(), now()).id;
+      .q('INSERT INTO songs (project_id, name, file, duration, start_offset, volume, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?) RETURNING id')
+      .get(projectId, String(name || 'Song').slice(0, 80), rel, duration, start, vol, now(), now()).id;
     this.changed();
     this.wake();
     return { id };
   }
 
   updateSong(id, patch) {
-    const song = this.db.prepare('SELECT * FROM songs WHERE id=?').get(id);
+    const song = this.db.q('SELECT * FROM songs WHERE id=?').get(id);
     if (!song) throw new UserError('No such song.');
     const next = {
       name: patch.name != null ? String(patch.name).slice(0, 80) || song.name : song.name,
@@ -440,45 +541,47 @@ class Studio {
     };
     // A new name alone changes no video.
     const affectsVideo = next.start_offset !== song.start_offset || next.volume !== song.volume || next.lyrics !== song.lyrics;
-    this.db.prepare(`UPDATE songs SET name=?, start_offset=?, volume=?, lyrics=?, rev=rev+${affectsVideo ? 1 : 0}, updated_at=? WHERE id=?`).run(next.name, next.start_offset, next.volume, next.lyrics, now(), id);
+    this.db.q(`UPDATE songs SET name=?, start_offset=?, volume=?, lyrics=?, rev=rev+${affectsVideo ? 1 : 0}, updated_at=? WHERE id=?`).run(next.name, next.start_offset, next.volume, next.lyrics, now(), id);
     if (affectsVideo) this.cancelFor({ songId: id });
     this.changed();
     this.wake();
   }
 
   deleteSong(id) {
-    const song = this.db.prepare('SELECT * FROM songs WHERE id=?').get(id);
+    const song = this.db.q('SELECT * FROM songs WHERE id=?').get(id);
     if (!song) return;
     this.cancelFor({ songId: id });
-    const outputs = this.db.prepare('SELECT output FROM renders WHERE song_id=? AND output IS NOT NULL').all(id);
-    this.db.prepare('DELETE FROM songs WHERE id=?').run(id);
+    const outputs = this.db.q('SELECT output FROM renders WHERE song_id=? AND output IS NOT NULL').all(id);
+    const edited = this.db.q('SELECT v.file FROM variants v JOIN renders r ON r.id=v.render_id WHERE r.song_id=?').all(id);
+    this.db.q('DELETE FROM songs WHERE id=?').run(id); // its renders, their edited videos and their posts go with it
     for (const o of outputs) fs.rmSync(inside(this.outputDir, o.output), { force: true });
+    for (const v of edited) fs.rmSync(inside(this.outputDir, v.file), { force: true });
     fs.rmSync(inside(this.dataDir, song.file), { force: true });
     this.changed();
   }
 
-  async addPhoto(tmpFile, { ext }) {
+  async addPhoto(tmpFile, { ext, projectId = 1 }) {
     if (!PHOTO_EXT.has(ext)) throw new UserError(`Photos must be ${[...PHOTO_EXT].join(', ')}`);
     const info = await media.probe(tmpFile).catch(() => null);
     if (!info || !info.hasVideo || !info.width) throw new UserError('That file is not a readable image.');
     const rel = path.join('photos', `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`);
     fs.renameSync(tmpFile, path.join(this.dataDir, rel));
-    const id = this.db.prepare('INSERT INTO photos (file, width, height, created_at) VALUES (?,?,?,?) RETURNING id').get(rel, info.width, info.height, now()).id;
+    const id = this.db.q('INSERT INTO photos (project_id, file, width, height, created_at) VALUES (?,?,?,?,?) RETURNING id').get(projectId, rel, info.width, info.height, now()).id;
     this.changed();
     return { id };
   }
 
   deletePhoto(id) {
-    const photo = this.db.prepare('SELECT * FROM photos WHERE id=?').get(id);
+    const photo = this.db.q('SELECT * FROM photos WHERE id=?').get(id);
     if (!photo) return;
-    this.db.prepare('DELETE FROM photos WHERE id=?').run(id);
+    this.db.q('DELETE FROM photos WHERE id=?').run(id);
     fs.rmSync(inside(this.dataDir, photo.file), { force: true });
     this.changed();
   }
 
   setVoiceMode(reelId, mode) {
     if (mode !== 'keep' && mode !== 'mute') throw new UserError('Voice must be keep or mute.');
-    const r = this.db.prepare('UPDATE reels SET voice_mode=?, rev=rev+1, updated_at=? WHERE id=? AND voice_mode!=?').run(mode, now(), reelId, mode);
+    const r = this.db.q('UPDATE reels SET voice_mode=?, rev=rev+1, updated_at=? WHERE id=? AND voice_mode!=?').run(mode, now(), reelId, mode);
     if (r.changes) {
       this.cancelFor({ reelId });
       this.changed();
@@ -487,20 +590,20 @@ class Studio {
   }
 
   retryReel(reelId) {
-    this.db.prepare("UPDATE reels SET stage='new', attempts=0, error=NULL WHERE id=? AND stage='failed'").run(reelId);
+    this.db.q("UPDATE reels SET stage='new', attempts=0, error=NULL WHERE id=? AND stage='failed'").run(reelId);
     this.changed();
     this.wake();
   }
 
   retryRender(id) {
-    this.db.prepare("UPDATE renders SET status='pending', attempts=0, error=NULL WHERE id=? AND status IN ('failed','done')").run(id);
+    this.db.q("UPDATE renders SET status='pending', attempts=0, error=NULL WHERE id=? AND status IN ('failed','done')").run(id);
     this.changed();
     this.wake();
   }
 
   /** Makes every video of this song again, with new random photos. */
   rerenderSong(songId) {
-    this.db.prepare("UPDATE renders SET status='pending', attempts=0, error=NULL, seed=1+abs(random()%2147483646) WHERE song_id=? AND status IN ('done','failed')").run(songId);
+    this.db.q("UPDATE renders SET status='pending', attempts=0, error=NULL, seed=1+abs(random()%2147483646) WHERE song_id=? AND status IN ('done','failed')").run(songId);
     this.changed();
     this.wake();
   }
@@ -519,10 +622,12 @@ class Studio {
     this.awake?.kill();
     this.wake();
     clearTimeout(this.changedTimer);
-    try {
-      this.db.close();
-    } catch {
-      /* already closed */
+    if (this.ownsDb) {
+      try {
+        this.db.close();
+      } catch {
+        /* already closed */
+      }
     }
   }
 }
@@ -535,4 +640,4 @@ function clampNum(value, min, max, fallback) {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 }
 
-module.exports = { Studio, UserError, SONG_EXT, PHOTO_EXT };
+module.exports = { Studio, UserError, SONG_EXT, PHOTO_EXT, inside };

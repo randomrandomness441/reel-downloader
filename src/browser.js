@@ -13,9 +13,12 @@ class NotInstalledError extends Error {}
  * once by hand and reused. Uses the Chrome installed on this machine.
  */
 class InstagramBrowser {
-  constructor({ profileDir, headless = false, baseUrl = 'https://www.instagram.com', loginCheck = null }) {
+  constructor({ profileDir, headless = false, viewport = null, baseUrl = 'https://www.instagram.com', loginCheck = null }) {
     this.profileDir = profileDir;
     this.headless = headless;
+    // A fixed viewport instead of a maximised window: Instagram's narrow layout is the one
+    // whose + button opens the composer.
+    this.viewport = viewport;
     this.baseUrl = baseUrl.replace(/\/$/, '');
     this.loginCheck = loginCheck;
     this.ctx = null;
@@ -38,11 +41,12 @@ class InstagramBrowser {
     try {
       ctx = await chromium.launchPersistentContext(this.profileDir, {
         channel: 'chrome',
+        chromiumSandbox: true, // Playwright turns Chrome's sandbox off unless asked; keep it on
         headless: this.headless,
-        viewport: this.headless ? { width: 1280, height: 800 } : null,
+        viewport: this.headless ? { width: 1280, height: 800 } : this.viewport,
         locale: 'en-US',
         ignoreDefaultArgs: ['--enable-automation'],
-        args: ['--disable-blink-features=AutomationControlled', ...(this.headless ? [] : ['--start-maximized'])],
+        args: ['--disable-blink-features=AutomationControlled', ...(this.headless || this.viewport ? [] : ['--start-maximized'])],
       });
     } catch (err) {
       throw new NotInstalledError(`Could not start Google Chrome (${err.message.split('\n')[0]}).`);

@@ -166,21 +166,24 @@ async function downloadOne(reel, deps) {
   // A bigger copy exists (a reel uploaded in 1080p): take that one.
   if (reel.dashVideo && reel.dashAudio && (reel.dashHeight || 0) > (reel.videoHeight || 0)) {
     try {
+      deps.hit?.('download_cdn');
       return { ok: true, file: await dashToFile(reel, deps), via: 'dash' };
     } catch (err) {
       if (isAbort(err)) throw err;
-      deps.onFallback(`the best copy could not be fetched (${err.message}), taking the usual one`);
+      deps.onFallback(`the sharpest copy was not available (${err.message}); taking the usual one`);
     }
   }
   if (reel.videoUrl) {
     try {
+      deps.hit?.('download_cdn');
       const file = await fetchToFile(reel, deps);
       return { ok: true, file, via: 'direct' };
     } catch (err) {
       if (isAbort(err)) throw err;
-      deps.onFallback(`the direct download failed (${err.message}), using yt-dlp`);
+      deps.onFallback(`the direct link had expired (${err.message}); fetching it another way`);
     }
   }
+  deps.hit?.('download_ytdlp');
   return ytdlpDownload(reel, deps);
 }
 
