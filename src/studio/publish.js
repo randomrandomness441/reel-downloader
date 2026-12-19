@@ -224,7 +224,8 @@ function send(studio, jobs, caption, { poster, cooldownMs = COOLDOWN_MS, openBro
   const post = poster || composer.pick().postVideo;
   // Real Chrome windows are used when a way to open one is given, or when no poster was handed in and the composer is not the fake.
   const real = Boolean(openBrowser) || (!poster && composer.pick() !== composer.fake);
-  const open = openBrowser || ((profileDir) => new InstagramBrowser({ profileDir, viewport: VIEWPORT }));
+  // A full-size window (maximised), not a fixed phone-sized one: what is on screen is what a person would see.
+  const open = openBrowser || ((profileDir) => new InstagramBrowser({ profileDir }));
   // One line for the poster: posts sent while it is busy join the end of it, and it works through them one by one.
   for (const j of jobs) pending.push({ j, caption, post, real, open, cooldownMs, gapMs });
   if (drain) {
