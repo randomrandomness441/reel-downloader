@@ -32,6 +32,16 @@ async function step(name, fn) {
   }
 }
 
+/** Presses "Not Now" on pop-ups that cover the page (up to three, one after another); nothing happens when there are none. */
+async function closePopups(page) {
+  for (let i = 0; i < 3; i += 1) {
+    const notNow = page.getByRole('dialog').getByText('Not Now', { exact: true }).first();
+    if (!(await notNow.isVisible({ timeout: i === 0 ? 4000 : 1500 }).catch(() => false))) return;
+    await notNow.click({ timeout: STEP_MS });
+    await page.waitForTimeout(800);
+  }
+}
+
 /** The signed-in account's username, read from the profile picture in the sidebar. */
 async function whoIsIn(page) {
   const img = page.locator('img[alt$="\'s profile picture"]').first();
@@ -86,6 +96,9 @@ async function postVideo({ browser, page, videoPath, caption, username }) {
 
   await step('opening Instagram', () =>
     page.goto(`${browser.baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 60000 }));
+
+  // Instagram greets a newer login with pop-ups ("Turn on Notifications", "Save your login info?") that cover the page: close them first.
+  await step('closing pop-ups', () => closePopups(page));
 
   // 1. The + in the sidebar, and the Post option in its flyout.
   await step('the New post button', async () => {
