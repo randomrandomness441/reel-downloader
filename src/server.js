@@ -341,6 +341,7 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, outputDir =
   if (studio) {
     studio.hooks.arrived = (pid, code) => engine.arrive(pid, code);
     studio.hooks.rendered = (pid, code) => engine.complete(pid, 'make', [code], ctxFor(pid)).catch(toast);
+    studio.hooks.unmade = (pid, codes) => engine.forgetSteps(pid, codes, ['make', 'quote', 'approve']);
   }
 
   /** The home page's numbers: one row per project. */

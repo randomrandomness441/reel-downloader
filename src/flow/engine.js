@@ -132,6 +132,15 @@ class Engine {
     return out;
   }
 
+  /** Forgets that these reels passed (or were turned away at) the steps with these step ids, so the next Edit runs them again. */
+  forgetSteps(pid, codes, stepIds) {
+    const keys = this.flow(pid).filter((inst) => stepIds.includes(inst.step)).map((inst) => inst.key);
+    if (!codes.length || !keys.length) return;
+    const del = this.db.q('DELETE FROM runs WHERE project_id=? AND code=? AND step_key=?');
+    tx(this.db, () => codes.forEach((code) => keys.forEach((key) => del.run(pid, code, key))));
+    this.bus.emit({ type: 'runs', project: pid });
+  }
+
   /** Forget where reels were (they were removed, or are starting over). */
   forget(pid, codes) {
     const del = this.db.q('DELETE FROM runs WHERE project_id=? AND code=?');

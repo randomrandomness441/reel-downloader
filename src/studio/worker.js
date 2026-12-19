@@ -24,6 +24,7 @@ const VIDEO_EXT = /\.(mp4|mov|webm|mkv)$/i;
 const SONG_EXT = new Set(['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg']);
 const PHOTO_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp']);
 const MAX_ATTEMPTS = 3;
+const CHANGED_WHILE_MAKING = 'The song was changed while this video was being made. Press Edit to make it again.';
 
 const now = () => Date.now();
 const seed = () => crypto.randomInt(1, 2 ** 31 - 1);
@@ -88,7 +89,7 @@ class Studio {
     this.db = db || openDb(path.join(this.dataDir, 'studio.db'));
     this.codeOf = codeOf || (() => null);
     this.projects = projects || { all: () => [{ id: 1, slug: 'reel-remix' }], dir: () => this.downloadDir, rel: (_p, name) => name };
-    this.hooks = { arrived() {}, rendered() {} };
+    this.hooks = { arrived() {}, rendered() {}, unmade() {} };
     this.ingesting = null;
     this.dirs = {
       songs: path.join(this.dataDir, 'songs'),
@@ -377,6 +378,8 @@ class Studio {
           }
           changed = true;
         }
+        // The request is used up: a song added or changed later makes nothing for this reel.
+        db.q('UPDATE reels SET queued=0 WHERE id=?').run(reel.id);
       }
     });
     if (changed) this.changed();
@@ -386,9 +389,10 @@ class Studio {
 
   async renderNext() {
     const db = this.db;
+    // A pending render is made with the reel and song as they are now: its revisions are taken at the start.
     const job = db
       .q(
-        "UPDATE renders SET status='rendering', started_at=?, attempts=attempts+1, error=NULL WHERE id=(SELECT id FROM renders WHERE status='pending' AND attempts<? ORDER BY id LIMIT 1) RETURNING *",
+        "UPDATE renders SET status='rendering', started_at=?, attempts=attempts+1, error=NULL, reel_rev=(SELECT rev FROM reels WHERE id=renders.reel_id), song_rev=(SELECT rev FROM songs WHERE id=renders.song_id) WHERE id=(SELECT id FROM renders WHERE status='pending' AND attempts<? ORDER BY id LIMIT 1) RETURNING *",
       )
       .get(now(), MAX_ATTEMPTS);
     if (!job) return false;
@@ -426,6 +430,7 @@ class Studio {
       const fresh = db.q('SELECT r.reel_rev, r.song_rev, r.output, re.rev AS reel_now, s.rev AS song_now FROM renders r JOIN reels re ON re.id=r.reel_id JOIN songs s ON s.id=r.song_id WHERE r.id=?').get(job.id);
       if (!fresh || fresh.reel_rev !== job.reel_rev || fresh.song_rev !== job.song_rev || fresh.reel_now !== reel.rev || fresh.song_now !== song.rev) {
         fs.rmSync(inside(this.outputDir, rel), { force: true });
+        this.settleChanged(job.id, job.reel_id);
         return true;
       }
       db.q("UPDATE renders SET status='done', mode=?, out_duration=?, output=?, finished_at=?, error=NULL WHERE id=?").run(plan.mode, plan.duration, rel, now(), job.id);
@@ -435,7 +440,7 @@ class Studio {
     } catch (err) {
       fs.rmSync(inside(this.outputDir, rel), { force: true });
       if (err instanceof media.Cancelled) {
-        if (!this.closed) db.q("UPDATE renders SET status='pending', attempts=MAX(0, attempts-1) WHERE id=? AND status='rendering'").run(job.id);
+        if (!this.closed) this.settleChanged(job.id, job.reel_id);
       } else {
         console.error(`render ${job.id} failed:`, err.message);
         db.q("UPDATE renders SET status='failed', error=?, finished_at=? WHERE id=?").run(err.message, now(), job.id);
@@ -445,6 +450,19 @@ class Studio {
       this.changed();
     }
     return true;
+  }
+
+  /**
+   * A render that was stopped or discarded because its song or reel changed while it was being made. It keeps the video it
+   * had (out of date, flagged stale); without one it waits again only while the reel is still picked, else it fails with the reason.
+   */
+  settleChanged(renderId, reelId) {
+    const db = this.db;
+    const row = db.q('SELECT output FROM renders WHERE id=?').get(renderId);
+    if (!row) return;
+    if (row.output) db.q("UPDATE renders SET status='done', error=NULL WHERE id=? AND status='rendering'").run(renderId);
+    else if (db.q('SELECT queued FROM reels WHERE id=?').get(reelId)?.queued) db.q("UPDATE renders SET status='pending', attempts=MAX(0, attempts-1) WHERE id=? AND status='rendering'").run(renderId);
+    else db.q("UPDATE renders SET status='failed', error=?, finished_at=? WHERE id=? AND status='rendering'").run(CHANGED_WHILE_MAKING, now(), renderId);
   }
 
   /** Throws away the edited videos of one made video: their rows (and any scheduled posts of them), then their files. */
@@ -529,7 +547,8 @@ class Studio {
 
   state(projectId = 1) {
     const db = this.db;
-    const reels = db.q('SELECT id, code, source, duration, width, height, has_audio, voice_activity, voice_mode, queued, stage, attempts, error, added_at FROM reels WHERE project_id=? ORDER BY added_at DESC').all(projectId);
+    // A reel with videos planned counts as picked too: its request is used up once planned, but it stays on the board.
+    const reels = db.q('SELECT id, code, source, duration, width, height, has_audio, voice_activity, voice_mode, (queued OR EXISTS (SELECT 1 FROM renders WHERE reel_id=reels.id)) AS queued, stage, attempts, error, added_at FROM reels WHERE project_id=? ORDER BY added_at DESC').all(projectId);
     const songs = db.q('SELECT id, name, file, duration, start_offset, volume, lyrics, rev, created_at FROM songs WHERE project_id=? ORDER BY id').all(projectId);
     const photos = db.q('SELECT id, file, width, height FROM photos WHERE project_id=? ORDER BY id DESC').all(projectId);
     const renders = db
@@ -598,6 +617,7 @@ class Studio {
     this.cancelFor({ songId: id });
     const outputs = this.db.q('SELECT output FROM renders WHERE song_id=? AND output IS NOT NULL').all(id);
     const edited = this.db.q('SELECT v.file FROM variants v JOIN renders r ON r.id=v.render_id WHERE r.song_id=?').all(id);
+    const madeFrom = this.db.q('SELECT DISTINCT re.code FROM renders r JOIN reels re ON re.id=r.reel_id WHERE r.song_id=? AND r.output IS NOT NULL AND re.code IS NOT NULL').all(id).map((r) => r.code);
     // The song's made videos and their edited videos go with it (cascade). Waiting and failed posts go in the same step;
     // finished posts stay on record, with the file and song name they went out with (migration 15), so the history survives.
     tx(this.db, () => {
@@ -605,6 +625,8 @@ class Studio {
       dropNotHistory(this.db, where, [id]);
       this.db.q('DELETE FROM songs WHERE id=?').run(id);
     });
+    // The reels lost their videos: their make and edit steps are no longer done, so the next Edit makes and edits them again.
+    if (madeFrom.length) this.hooks.unmade(song.project_id, madeFrom);
     for (const o of outputs) fs.rmSync(inside(this.outputDir, o.output), { force: true });
     for (const v of edited) fs.rmSync(inside(this.outputDir, v.file), { force: true });
     fs.rmSync(inside(this.dataDir, song.file), { force: true });
