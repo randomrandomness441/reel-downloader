@@ -220,6 +220,11 @@ const MIGRATIONS = [
   rebuildWithKeys,
   rebuildPosts,
   keepPostHistory,
+  `
+  -- A song can be cut to a part: End at, and the file cut from the original (which is never changed).
+  ALTER TABLE songs ADD COLUMN end_offset REAL;
+  ALTER TABLE songs ADD COLUMN slice_file TEXT;
+  `,
 ];
 
 /** Migration 12: rows no longer pointed at by anything go; (project, code) becomes a real key; the dead `edits` table goes. */

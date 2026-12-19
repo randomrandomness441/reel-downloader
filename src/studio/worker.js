@@ -101,6 +101,7 @@ class Studio {
     fs.mkdirSync(this.outputDir, { recursive: true });
     this.closed = false;
     this.current = null; // { kind, id, songId, text, controller }
+    this.songQueue = new Map(); // song id → the last save or removal of it that is still going (see inSongQueue)
     this.wakeup = null;
     this.awake = null; // a caffeinate process while there is work
     this.changedTimer = null;
@@ -126,6 +127,11 @@ class Studio {
     });
     fs.rmSync(this.dirs.work, { recursive: true, force: true });
     fs.mkdirSync(this.dirs.work, { recursive: true });
+    // A slice cut that a crash cut short: its temporary name is never a row's file, so it can go.
+    const songsDir = path.join(this.dataDir, 'songs');
+    for (const name of fs.existsSync(songsDir) ? fs.readdirSync(songsDir) : []) {
+      if (/-slice\.part\./.test(name)) fs.rmSync(path.join(songsDir, name), { force: true });
+    }
     // Half-written outputs and files no row points at.
     const known = new Set(db.q('SELECT output FROM renders WHERE output IS NOT NULL').all().map((r) => r.output));
     const edited = new Set(db.q('SELECT file FROM variants').all().map((v) => v.file));
@@ -361,7 +367,8 @@ class Studio {
         const songs = songsBy.get(reel.project_id) || [];
         for (const song of songs) {
           const row = existing.get(`${reel.id}|${song.id}`);
-          const p = media.planTiming(reel.duration, song.duration, song.start_offset, { cutLong: this.cutLong(reel.project_id) });
+          const part = songPart(song);
+          const p = media.planTiming(reel.duration, part.duration, part.startOffset, { cutLong: this.cutLong(reel.project_id) });
           // Nothing to do, unless a reel that was too long now fits (the project's setting changed).
           if (row && row.reel_rev === reel.rev && row.song_rev === song.rev && !(row.status === 'skipped' && p.status !== 'skipped')) continue;
           const mode = p.mode || null;
@@ -404,7 +411,8 @@ class Studio {
     this.changed();
     const rel = `${reel.id}/${reel.id}__${slug(song.name)}-s${song.id}r${song.rev}v${reel.rev}.mp4`;
     try {
-      const plan = media.planTiming(reel.duration, song.duration, song.start_offset, { cutLong: this.cutLong(reel.project_id) });
+      const part = songPart(song);
+      const plan = media.planTiming(reel.duration, part.duration, part.startOffset, { cutLong: this.cutLong(reel.project_id) });
       if (plan.status !== 'pending') throw new Error(plan.reason);
       const photos = db.q('SELECT file FROM photos WHERE project_id=? ORDER BY id').all(reel.project_id).map((p) => inside(this.dataDir, p.file));
       const useVoice = reel.has_audio && reel.vocals && reel.voice_mode === 'keep';
@@ -419,9 +427,10 @@ class Studio {
           height: reel.height,
           photos,
           lyrics: song.lyrics,
-          startOffset: song.start_offset,
+          startOffset: part.startOffset,
+          lyricStart: part.lyricStart,
           volume: song.volume,
-          song: inside(this.dataDir, song.file),
+          song: inside(this.dataDir, part.file),
           vocals: useVoice ? inside(this.dataDir, reel.vocals) : null,
           out: inside(this.outputDir, rel),
         },
@@ -554,7 +563,7 @@ class Studio {
     const db = this.db;
     // A reel with videos planned counts as picked too: its request is used up once planned, but it stays on the board.
     const reels = db.q('SELECT id, code, source, duration, width, height, has_audio, voice_activity, voice_mode, (queued OR EXISTS (SELECT 1 FROM renders WHERE reel_id=reels.id)) AS queued, stage, attempts, error, added_at FROM reels WHERE project_id=? ORDER BY added_at DESC').all(projectId);
-    const songs = db.q('SELECT id, name, file, duration, start_offset, volume, lyrics, rev, created_at FROM songs WHERE project_id=? ORDER BY id').all(projectId);
+    const songs = db.q('SELECT id, name, file, duration, start_offset, end_offset, slice_file, volume, lyrics, rev, created_at FROM songs WHERE project_id=? ORDER BY id').all(projectId);
     const photos = db.q('SELECT id, file, width, height FROM photos WHERE project_id=? ORDER BY id DESC').all(projectId);
     const renders = db
       .q(
@@ -570,7 +579,10 @@ class Studio {
     // For a reel that was not picked yet: does a song fit it?
     for (const reel of reels) {
       if (reel.queued || reel.duration == null) continue;
-      const plans = songs.map((song) => media.planTiming(reel.duration, song.duration, song.start_offset, { cutLong: this.cutLong(projectId) }));
+      const plans = songs.map((song) => {
+        const part = songPart(song);
+        return media.planTiming(reel.duration, part.duration, part.startOffset, { cutLong: this.cutLong(projectId) });
+      });
       reel.fits = plans.some((p) => p.status !== 'skipped');
       reel.fitReason = songs.length && !reel.fits ? plans[0].reason : null;
     }
@@ -596,26 +608,81 @@ class Studio {
     return { id };
   }
 
+  /** Runs one save or removal of a song after the one before it, so two saves of the same song never interleave. */
+  inSongQueue(id, fn) {
+    const prev = this.songQueue.get(id) || Promise.resolve();
+    const run = prev.then(fn);
+    const tail = run.then(
+      () => {},
+      () => {},
+    ).then(() => {
+      if (this.songQueue.get(id) === tail) this.songQueue.delete(id);
+    });
+    this.songQueue.set(id, tail);
+    return run;
+  }
+
+  /**
+   * Saves a song's name, Start and End, volume and lyrics. A change of Start or End cuts the part once into its slice
+   * file (before anything is saved, so a failed cut changes nothing). Nothing is made again here: the videos already
+   * made keep the old version. A render of this song that is running stops only when its song file changed.
+   */
   updateSong(id, patch) {
+    return this.inSongQueue(id, () => this.saveSong(id, patch));
+  }
+
+  async saveSong(id, patch) {
     const song = this.db.q('SELECT * FROM songs WHERE id=?').get(id);
     if (!song) throw new UserError('No such song.');
+    // An empty End means "to the end of the song": no slice, as before. With an End, Start is checked, not clamped.
+    const endNext = patch.end_offset === undefined ? song.end_offset : blank(patch.end_offset) ? null : Number(patch.end_offset);
+    const startNext =
+      patch.start_offset == null ? song.start_offset : endNext == null ? clampNum(patch.start_offset, 0, Math.max(0, song.duration - 1), song.start_offset) : Number(patch.start_offset);
     const next = {
       name: patch.name != null ? String(patch.name).slice(0, 80) || song.name : song.name,
-      start_offset: patch.start_offset != null ? clampNum(patch.start_offset, 0, Math.max(0, song.duration - 1), song.start_offset) : song.start_offset,
+      start_offset: startNext,
+      end_offset: endNext,
       volume: patch.volume != null ? clampNum(patch.volume, 0.05, 4, song.volume) : song.volume,
       lyrics: patch.lyrics != null ? String(patch.lyrics).slice(0, 20000) : song.lyrics,
     };
+    const partChanged = next.start_offset !== song.start_offset || next.end_offset !== song.end_offset;
     // A new name alone changes no video.
-    const affectsVideo = next.start_offset !== song.start_offset || next.volume !== song.volume || next.lyrics !== song.lyrics;
-    this.db.q(`UPDATE songs SET name=?, start_offset=?, volume=?, lyrics=?, rev=rev+${affectsVideo ? 1 : 0}, updated_at=? WHERE id=?`).run(next.name, next.start_offset, next.volume, next.lyrics, now(), id);
-    if (affectsVideo) this.cancelFor({ songId: id });
+    const affectsVideo = partChanged || next.volume !== song.volume || next.lyrics !== song.lyrics;
+    if (partChanged && next.end_offset != null) checkPart(next.start_offset, next.end_offset, song.duration);
+    const slice = partChanged ? (next.end_offset == null ? null : await this.cutSlice(song, next.start_offset, next.end_offset)) : song.slice_file;
+    this.db
+      .q(`UPDATE songs SET name=?, start_offset=?, end_offset=?, slice_file=?, volume=?, lyrics=?, rev=rev+${affectsVideo ? 1 : 0}, updated_at=? WHERE id=?`)
+      .run(next.name, next.start_offset, next.end_offset, slice, next.volume, next.lyrics, now(), id);
+    // A running render keeps going: it checks the song's revision before it saves, and discards its video if it changed.
+    if (song.slice_file && song.slice_file !== slice) fs.rmSync(inside(this.dataDir, song.slice_file), { force: true });
     this.changed();
-    this.wake();
+  }
+
+  /**
+   * Writes the slice of a song for [start, end] to songs/<id>-slice.<ext>, through a temporary name so a
+   * half-written cut is never picked up. Returns the slice's path, relative to the data folder.
+   */
+  async cutSlice(song, start, end) {
+    const rel = path.join('songs', `${song.id}-slice${media.sliceExt(path.extname(song.file))}`);
+    const tmp = inside(this.dataDir, path.join('songs', `${song.id}-slice.part${media.sliceExt(path.extname(song.file))}`));
+    try {
+      await media.cutSong(inside(this.dataDir, song.file), tmp, { start, end });
+      fs.renameSync(tmp, inside(this.dataDir, rel));
+    } catch (err) {
+      if (err instanceof UserError) throw err;
+      console.error(`cutting the part of song ${song.id} failed:`, err.message);
+      throw new UserError('The part could not be cut from this song file. Check that the song plays and that Start and End are inside it.');
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
+    return rel;
   }
 
   deleteSong(id) {
     const song = this.db.q('SELECT * FROM songs WHERE id=?').get(id);
     if (!song) return;
+    // A save of this song (a cut in progress) would write its slice after the removal: refused until it is done.
+    if (this.songQueue.has(id)) throw new UserError('This song is being saved. Try again in a moment.');
     // Refused before anything is cancelled: a post going out right now keeps the song and its running render.
     const where = 'render_id IN (SELECT id FROM renders WHERE song_id=?)';
     refuseIfPosting(this.db, where, [id]);
@@ -640,6 +707,7 @@ class Studio {
     for (const o of outputs) fs.rmSync(inside(this.outputDir, o.output), { force: true });
     for (const v of edited) fs.rmSync(inside(this.outputDir, v.file), { force: true });
     fs.rmSync(inside(this.dataDir, song.file), { force: true });
+    if (song.slice_file) fs.rmSync(inside(this.dataDir, song.slice_file), { force: true });
     this.changed();
   }
 
@@ -716,6 +784,28 @@ class Studio {
 }
 
 class UserError extends Error {}
+
+/**
+ * The part of a song a reel is made with. A song with an End has a slice file that starts at 0, so nothing is
+ * cut per reel. lyricStart is where the slice starts in the song: lyric times are in the song's own time.
+ */
+function songPart(song) {
+  if (song.slice_file) return { file: song.slice_file, duration: song.end_offset - song.start_offset, startOffset: 0, lyricStart: song.start_offset };
+  return { file: song.file, duration: song.duration, startOffset: song.start_offset, lyricStart: song.start_offset };
+}
+
+const blank = (v) => v === '' || v == null;
+// A part is at least this long: planTiming needs more than 1 s of song. End may sit this far past the length, as typed values are rounded.
+const MIN_PART = 1.5;
+const END_SLACK = 0.05;
+
+/** Start and End of a part, in seconds: plain messages for what is wrong. */
+function checkPart(start, end, length) {
+  if (!Number.isFinite(start) || start < 0 || start >= length) throw new UserError(`Start must be inside the song (0 to ${length.toFixed(1)} s).`);
+  if (!Number.isFinite(end)) throw new UserError('End must be a number of seconds.');
+  if (end > length + END_SLACK) throw new UserError(`End cannot be later than the song's length (${length.toFixed(1)} s).`);
+  if (end < start + MIN_PART) throw new UserError(`End must be at least ${MIN_PART} s later than Start.`);
+}
 
 function clampNum(value, min, max, fallback) {
   if (value == null || value === '') return fallback;
