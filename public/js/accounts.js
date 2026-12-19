@@ -17,7 +17,7 @@ export async function mountAccounts(root) {
       <div id="finder-activity" class="agrid one"></div>
     </section>
     <section class="box">
-      <div class="row"><b class="grow">Accounts to post to</b><span id="adding-note" class="hint"></span><button id="add-account" class="quiet">Add an account</button></div>
+      <div class="row"><b class="grow">Accounts to post to</b><span id="adding-note" class="hint"></span><button id="cancel-add" class="quiet" hidden>Cancel sign-in</button><button id="add-account" class="quiet">Add an account</button></div>
       <p class="hint">Each signs in once, in its own Chrome window; the login stays on this Mac. Videos go out one account after another, round and round. A project's Post step says which accounts it uses.</p>
       <div id="account-cards" class="agrid"></div>
     </section>`;
@@ -25,6 +25,11 @@ export async function mountAccounts(root) {
     if (e.target.closest('#add-account')) {
       await api('POST', '/api/publish/accounts');
       toast('Opened a Chrome window. Sign in to Instagram in it.');
+      return paint();
+    }
+    if (e.target.closest('#cancel-add')) {
+      await api('POST', '/api/publish/accounts/cancel');
+      toast('Sign-in cancelled.');
       return paint();
     }
     const remove = e.target.closest('[data-remove-account]');
@@ -74,5 +79,6 @@ export async function paint() {
   $('account-cards').innerHTML = cards || '<p class="hint" style="padding:12px 0">No account yet. Add one and sign in inside the window that opens.</p>';
   $('adding-note').textContent = pub.adding ? 'A Chrome window is open. Sign in to Instagram in it; the account appears here when you are in.' : pub.note || '';
   $('add-account').disabled = Boolean(pub.adding);
+  $('cancel-add').hidden = !pub.adding;
   if (pub.adding) timer = setTimeout(paint, 3000); // while a sign-in window waits, watch for it
 }
