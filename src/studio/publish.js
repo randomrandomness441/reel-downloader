@@ -46,7 +46,9 @@ function addAccount(studio) {
     if (api === composer.fake) {
       username = await api.awaitLogin({});
     } else {
-      const browser = new InstagramBrowser({ profileDir: dir, viewport: VIEWPORT });
+      // Signing in needs no phone-shaped layout (that one is for the composer when posting): a normal, maximised window,
+      // so Instagram's own checks (a captcha, a code) can be read and clicked.
+      const browser = new InstagramBrowser({ profileDir: dir });
       addJob.browser = browser;
       try {
         const page = await browser.open();
