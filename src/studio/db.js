@@ -225,6 +225,10 @@ const MIGRATIONS = [
   ALTER TABLE songs ADD COLUMN end_offset REAL;
   ALTER TABLE songs ADD COLUMN slice_file TEXT;
   `,
+  `
+  -- One edited video per reel and editing style: the same reel is never edited the same way twice, so it cannot be posted twice.
+  CREATE UNIQUE INDEX variants_once ON variants(project_id, code, recipe);
+  `,
 ];
 
 /** Migration 12: rows no longer pointed at by anything go; (project, code) becomes a real key; the dead `edits` table goes. */

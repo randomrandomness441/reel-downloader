@@ -312,9 +312,11 @@ define({
   gate: 'manual',
   lane: 'post',
   config: [
-    { key: 'oneAccount', label: 'Each video goes to one account, taking turns', type: 'bool', default: false, hint: 'Off: every video goes to every account, one pass after another.' },
+    { key: 'oneAccount', label: 'Each video goes to one account, taking turns', type: 'bool', default: true, hint: 'Always so: a video is posted once, never to a second account, and a reel\'s two versions never go to the same account.' },
     { key: 'accounts', label: 'Accounts to use', type: 'accounts', default: [], hint: 'None ticked means all of them.' },
-    { key: 'caption', label: 'Caption', type: 'longtext', default: '' },
+    { key: 'caption', label: 'Caption', type: 'longtext', default: '', hint: 'Written under every video. Empty: the quote on the video is used.' },
+    { key: 'tags', label: 'Hashtags on every post', type: 'text', default: '#rihaayi #reels #aura', hint: "The original reel's own hashtags are added after these." },
+    { key: 'credit', label: 'Credit line', type: 'longtext', default: 'Song: Rihaayi by Viswajit Chauhan\nhttps://www.youtube.com/watch?v=tQEJ92p1MC4', hint: 'Added under the caption. "Video: @creator" follows it.' },
   ],
   async check(ctx) {
     needStudio(ctx);
@@ -335,11 +337,11 @@ define({
     const had = ctx.coverage(postItems(ctx, live), accounts);
     // A reel is done with posting once each of its edited videos has gone to an account, not only the one you picked.
     const whole = (codes) => postItems(ctx, codes, { everyVariant: true });
-    const need = ctx.config.oneAccount ? Math.min(1, accounts.length) : accounts.length; // done after one account, or after all of them
+    const need = Math.min(1, accounts.length); // each video is posted once: done when every video of the reel has gone to an account
     const todo = live.filter((code) => (had.get(code) ?? 0) < need);
     const items = postItems(ctx, todo);
     if (todo.length && (items.variants || items.renderIds || items.clips).length) {
-      ctx.postBatch({ ...items, accounts: ctx.config.accounts, caption: ctx.caption ?? ctx.config.caption });
+      ctx.postBatch({ ...items, accounts: ctx.config.accounts, caption: ctx.caption ?? ctx.config.caption, describe: { tags: ctx.config.tags, credit: ctx.config.credit } });
     }
     const after = ctx.coverage(whole(live), accounts);
     return codes.filter((code) => waiting.has(code) || (after.get(code) ?? 0) >= need);
