@@ -4,7 +4,8 @@
  * The studio's tables, in SQLite (node:sqlite, built into Node 22).
  *
  *   reels    one row per downloaded video; stage new → separating → ready.
- *            `queued` is 1 once it was picked in the Studio: nothing is made from it before
+ *            `queued` is 1 once it was picked in the Studio (or Make pressed on it); plan() clears it
+ *            once that reel's videos are planned, so later songs or song edits make nothing for it
  *   songs    the song parts the user uploaded; `rev` goes up on every change
  *   photos   the pool the extension and backgrounds are drawn from
  *   renders  one row per reel × song; remembers the revisions it was made from,

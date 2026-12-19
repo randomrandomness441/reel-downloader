@@ -341,6 +341,7 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, outputDir =
   if (studio) {
     studio.hooks.arrived = (pid, code) => engine.arrive(pid, code);
     studio.hooks.rendered = (pid, code) => engine.complete(pid, 'make', [code], ctxFor(pid)).catch(toast);
+    studio.hooks.unmade = (pid, codes, stepIds) => engine.forgetSteps(pid, codes, stepIds);
   }
 
   /** The home page's numbers: one row per project. */
@@ -428,7 +429,7 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, outputDir =
     if (what === 'reels' && id === 'queue' && m === 'POST') {
       const { ids } = await readBody(req);
       if (!Array.isArray(ids)) return json(res, 400, { error: 'Send the reels to put into the pipeline.' });
-      return json(res, 200, { ok: true, queued: studio.queueReels(ids) });
+      return json(res, 200, { ok: true, queued: studio.queueReels(ids, pid) });
     }
     if (what === 'reels' && id && m === 'POST') {
       const reelId = decodeURIComponent(id);
