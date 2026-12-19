@@ -331,8 +331,8 @@ function createApp({ dataDir = DATA_DIR, downloadDir = DOWNLOAD_DIR, outputDir =
       accountCount: () => publish.listAccounts(db).length,
       accountsFor: (ids) => publish.accountsFor(db, ids),
       coverage: (job, accounts) => publish.coverage(studio, job, accounts),
-      postBatch: (job) => publish.postBatch(studio, job),
-      schedulePosts: (job, opts) => publish.schedulePosts(studio, job, opts),
+      postBatch: (job) => publish.postBatch(studio, { ...job, reelInfo: (_pid, code) => store.get(code) }),
+      schedulePosts: (job, opts) => publish.schedulePosts(studio, { ...job, reelInfo: (_pid, code) => store.get(code) }, opts),
     };
   };
   let tick = null;

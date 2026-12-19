@@ -17,6 +17,7 @@ const { UserError } = require('./worker');
 const { InstagramBrowser } = require('../browser');
 const composer = require('./composer');
 const metrics = require('../metrics');
+const { buildCaption } = require('./caption');
 
 const VIEWPORT = { width: 560, height: 950 }; // the layout whose + opens the composer
 const ADD_TIMEOUT_MS = 10 * 60 * 1000; // how long a sign-in window stays open
@@ -118,12 +119,21 @@ function resolveItems(studio, job) {
   }
   for (const id of [...new Set((Array.isArray(job.variants) ? job.variants : []).map(Number).filter(Boolean))]) {
     // An edited video: its own file, made from a finished video.
-    const v = db.q("SELECT v.id, v.code, v.project_id, v.render_id, v.file, re.id AS reel_id, s.name AS song_name FROM variants v JOIN renders r ON r.id=v.render_id JOIN reels re ON re.id=r.reel_id JOIN songs s ON s.id=r.song_id WHERE v.id=? AND r.status='done'").get(id);
-    if (v && fs.existsSync(path.join(outputDir, v.file))) items.push({ renderId: v.render_id, variantId: v.id, reelId: v.reel_id, code: v.code, projectId: v.project_id, file: path.join(outputDir, v.file), songName: v.song_name, caption: captionOf(db, v.project_id, v.code) });
+    const v = db.q("SELECT v.id, v.code, v.project_id, v.render_id, v.file, v.quote, re.id AS reel_id, s.name AS song_name FROM variants v JOIN renders r ON r.id=v.render_id JOIN reels re ON re.id=r.reel_id JOIN songs s ON s.id=r.song_id WHERE v.id=? AND r.status='done'").get(id);
+    if (v && fs.existsSync(path.join(outputDir, v.file))) items.push({ renderId: v.render_id, variantId: v.id, reelId: v.reel_id, code: v.code, projectId: v.project_id, file: path.join(outputDir, v.file), songName: v.song_name, quote: v.quote, caption: captionOf(db, v.project_id, v.code) });
   }
   for (const clip of Array.isArray(job.clips) ? job.clips : []) {
     const r = db.q("SELECT id, source, code, project_id FROM reels WHERE project_id=? AND code=? AND stage!='missing'").get(Number(clip.projectId) || 1, String(clip.code));
     if (r) items.push({ renderId: null, reelId: r.id, code: r.code, projectId: r.project_id, clip: r.source, file: path.join(downloadDir, r.source), songName: null, caption: captionOf(db, r.project_id, r.code) });
+  }
+  // A reel with no caption typed for it gets one built: its own words, the credits, and hashtags (the Post step's, then the original reel's).
+  const d = job.describe;
+  if (d && (d.tags || d.credit)) {
+    for (const item of items) {
+      if (item.caption != null) continue;
+      const info = (typeof job.reelInfo === 'function' && job.reelInfo(item.projectId, item.code)) || {};
+      item.caption = buildCaption({ description: job.caption, quote: item.quote, credit: d.credit, tags: d.tags, username: info.username, original: info.caption });
+    }
   }
   return items;
 }
