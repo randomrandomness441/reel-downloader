@@ -44,8 +44,12 @@ async function whoIsIn(page) {
 async function awaitLogin({ browser, page, timeoutMs }) {
   const until = Date.now() + timeoutMs;
   let home = false; // after the session cookie appears, one reload lands on the feed
+  let noTabs = 0;
   while (Date.now() < until) {
     if (!browser.ctx) return null; // the user closed the window
+    // Closing the last tab leaves the browser itself running, so look for an open tab too: two looks in a row with none means it was closed.
+    noTabs = browser.ctx.pages().some((p) => !p.isClosed()) ? 0 : noTabs + 1;
+    if (noTabs >= 2) return null;
     if (await browser.isLoggedIn().catch(() => false)) {
       if (!home) {
         await page.goto(`${browser.baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
