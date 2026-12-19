@@ -11,6 +11,9 @@ import { reconcile, cardFor, togglePlay, stopPlaying, paintProgress, playing } f
 
 const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** The search boxes a person emptied with × (by source step), kept empty until they type or search again. */
+const emptied = new Set();
+
 /** Every reel of the project, once, with the find and the studio's row for it. */
 function itemsOf(P) {
   const items = new Map();
@@ -248,7 +251,9 @@ function wire(root) {
     const clear = e.target.closest('[data-clear-search]');
     if (clear) {
       // The × empties the search box and puts the cursor in it; the words already searched stay where they are.
-      const box = clear.closest('form').querySelector('input[type=text]');
+      const form = clear.closest('form');
+      emptied.add(form.dataset.source); // stays empty through the redraws of the search line
+      const box = form.querySelector('input[type=text]');
       box.value = '';
       return box.focus();
     }
@@ -256,7 +261,8 @@ function wire(root) {
     if (retry) return retryCard(retry, retry.closest('.card'));
     const hide = e.target.closest('[data-hide]');
     if (hide) {
-      // Hide turns the reel away (it can be looked at under Turned away); nothing is deleted, so no second press.
+      // Hide turns the reel away, and it cannot be brought back from here: the first press only asks.
+      if (secondPress(hide, 'Hide?')) return;
       const card = hide.closest('.card');
       return review('ignore', card.dataset.code, undefined, card.dataset.key);
     }
@@ -304,19 +310,8 @@ function wire(root) {
       return paintBoard();
     }
     const rv = e.target.closest('[data-review]');
-    if (rv && rv.dataset.review === 'ignore' && !rv.dataset.armed) {
-      // Throwing a video away deletes its file: the first press asks, the second (within 3 seconds) does it.
-      rv.dataset.armed = '1';
-      rv.textContent = 'Delete video?';
-      rv.classList.add('armed');
-      setTimeout(() => {
-        if (!rv.isConnected) return;
-        delete rv.dataset.armed;
-        rv.textContent = '✕';
-        rv.classList.remove('armed');
-      }, 3000);
-      return;
-    }
+    // Throwing a video away deletes its file: the first press asks, the second (within 3 seconds) does it.
+    if (rv && rv.dataset.review === 'ignore' && secondPress(rv, rv.closest('.card').dataset.variant ? 'Delete video?' : 'Turn away?')) return;
     if (rv) return review(rv.dataset.review, rv.closest('.card').dataset.code, rv.closest('.card').dataset.variant, rv.closest('.card').dataset.key);
     const card = e.target.closest('.card');
     if (!card) return;
@@ -334,15 +329,39 @@ function wire(root) {
     const media = e.target.querySelector('.media');
     if (media) media.click();
   });
+  // Typing in a search box that was emptied with × brings the box back to normal: what is typed is what is kept.
+  root.addEventListener('input', (e) => {
+    const form = e.target.closest ? e.target.closest('form[data-source]') : null;
+    if (form && e.target.value) emptied.delete(form.dataset.source);
+  });
   root.addEventListener('submit', act(async (e) => {
     const form = e.target.closest('form[data-source]');
     if (!form) return;
     e.preventDefault();
+    emptied.delete(form.dataset.source);
     const inst = S.P.project.flow.find((i) => i.key === form.dataset.source);
     const step = stepOf(inst.step);
     const config = readFields(form, step.config);
     await run(inst.key, [], config);
   }));
+}
+
+/** A button that needs a second press within 3 seconds: the first press only changes its words. False on the second press. */
+function secondPress(button, armedText) {
+  if (button.dataset.armed) return false;
+  const idle = { text: button.textContent, aria: button.getAttribute('aria-label') };
+  button.dataset.armed = '1';
+  button.textContent = armedText;
+  button.setAttribute('aria-label', armedText);
+  button.classList.add('armed');
+  setTimeout(() => {
+    if (!button.isConnected) return;
+    delete button.dataset.armed;
+    button.textContent = idle.text;
+    if (idle.aria) button.setAttribute('aria-label', idle.aria);
+    button.classList.remove('armed');
+  }, 3000);
+  return true;
 }
 
 /** Retry: a failed video is made again; a found reel whose download failed is downloaded again. */
@@ -592,6 +611,7 @@ export function paintBoard() {
     S.goTab = null;
     P.tab = wanted;
     P.follow = null;
+    P.selected.clear(); // the finished reels of that tab are what is ticked, nothing else
     for (const item of model.by.get(wanted) || []) if (item.s && P.st.renders.some((r) => r.reel_id === item.s.id && r.status === 'done')) P.selected.add(item.code);
   }
   let front = frontTab(P);
@@ -617,6 +637,8 @@ export function paintBoard() {
       const el = sourcesEl.querySelector(`input[data-key="${key}"]`);
       if (el && value) el.value = value;
     }
+    // A box the person emptied with × stays empty, although the saved search still names the old words.
+    for (const form of sourcesEl.querySelectorAll('form[data-source]')) if (emptied.has(form.dataset.source)) form.querySelector('input[type=text]').value = '';
   }
   // tabs
   const tabsHtml = model.tabs
@@ -637,8 +659,10 @@ export function paintBoard() {
   const styles = tagsOf(here, tab);
   // On the found tab: which searches the reels came from, and that a new search adds to them.
   const note = $('found-note');
+  const listed = shown(P, front).length; // the reels under the filter in front
+  const names = styles.length > 6 ? `${styles.slice(0, 6).join(', ')} and ${styles.length - 6} more` : styles.join(', ');
   note.hidden = !isFound(tab) || !here.length;
-  note.textContent = `Showing ${count(here.length, 'reel')}${styles.length ? ` from: ${styles.join(', ')}` : ''}. New searches are added to these; Clear results starts fresh.`;
+  note.textContent = `Showing ${count(listed, 'reel')}${names ? ` from: ${names}` : ''}. New searches are added to these; Clear results starts fresh.`;
   if (P.tag && !styles.includes(P.tag)) P.tag = '';
   const all = here;
   const pretty = (r) => (isFound(tab) ? `#${r}` : r);

@@ -559,3 +559,4 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .card .fail { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 6px; z-index: 5; pointer-events: auto; }
 .card .fail button { flex: 1; padding: 6px 4px; font-size: 12px; border-radius: 9px; background: var(--raised); }
 .grid .card .fail { position: static; padding: 6px 10px 10px; }
+.card .fail button.armed { background: var(--bad); color: #fff; }

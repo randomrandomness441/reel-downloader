@@ -14,12 +14,15 @@ const editTag = (P, code) => {
   return { v: '', html: note ? `<span class="pill tag note" title="${esc(note)}">caption</span>` : '' };
 };
 /** The three buttons for looking at one edited video: Post it, Edit it, throw it away. */
-const reviewBar = (P) =>
-  `<div class="review"><button class="primary" data-review="send">Post</button>${P.project.flow.some((i) => i.step === 'quote') ? '<button class="quiet" data-review="edit" title="Change the words or the caption">Change</button>' : ''}<button class="quiet" data-review="ignore" title="Throw away this edited video (deletes the file)" aria-label="Throw away this edited video (deletes the file)">✕</button></div>`;
+const reviewBar = (P, variant = false) => {
+  // An edited video's cross deletes its file; a reel's cross only turns it away (nothing is deleted).
+  const title = variant ? 'Throw away this edited video (deletes the file)' : 'Turn this one away (nothing is deleted)';
+  return `<div class="review"><button class="primary" data-review="send">Post</button>${P.project.flow.some((i) => i.step === 'quote') ? '<button class="quiet" data-review="edit" title="Change the words or the caption">Change</button>' : ''}<button class="quiet" data-review="ignore" title="${title}" aria-label="${title}">✕</button></div>`;
+};
 const caption = (main, sub, extra = '') => `<footer><span class="text"><b>${main}</b><small>${sub}</small></span>${extra}</footer>`;
 /** Under a failed card: Retry (again, from where it failed) and Hide (turned away; nothing is deleted). */
-const failBar = (render = null) =>
-  `<div class="fail"><button class="quiet" data-retry${render ? ` data-render="${render}"` : ''} title="Try again">Retry</button><button class="quiet" data-hide title="Hide this reel: it moves to Turned away. Nothing is deleted.">Hide</button></div>`;
+const failBar = (who, { render = null, hide = true } = {}) =>
+  `<div class="fail"><button class="quiet" data-retry${render ? ` data-render="${render}"` : ''} aria-label="Retry ${esc(who)}" title="Try again">Retry</button>${hide ? `<button class="quiet" data-hide aria-label="Hide ${esc(who)}" title="Moves this reel to Turned away. It cannot be brought back from here.">Hide</button>` : ''}</div>`;
 
 /** How sharp the best copy of a reel is, by its short side: 720, 1080, or 0 when unknown. */
 function qualityOf(reel) {
@@ -103,7 +106,7 @@ function foundCard(item, why = null) {
       ${PLAY}${why ? '' : CHECK}${pill}
       <div class="bar"><i></i></div>
       ${caption(`${reel.views != null ? fmtViews(reel.views) : '–'} views`, `${reel.username ? `@${esc(reel.username)}` : ''}${quality ? ` · ${quality}p` : ''}`)}
-      ${failed ? failBar() : ''}
+      ${failed ? failBar(reel.username ? `@${reel.username}` : item.code) : ''}
     </article>`,
   };
 }
@@ -150,7 +153,7 @@ function videoCard(P, item, review = false) {
   const name = reel && reel.username ? `@${esc(reel.username)}` : '';
   const save = done ? `<a class="save" href="${file}" download="${esc(r.output.split('/').pop())}" title="Download this video to your computer">Download</a>` : '';
   // A finished video with no edited versions of its own is the original edit (made before quotes, or with the quote step off).
-  const original = done ? '<span class="pill tag dim" title="The video as it was made, before any quote">original edit</span>' : '';
+  const original = done && P.project.flow.some((i) => i.step === 'quote') ? '<span class="pill tag dim" title="The video as it was made, before any quote">original edit</span>' : '';
   return {
     key: code,
     renderId: done ? r.id : null,
@@ -158,7 +161,7 @@ function videoCard(P, item, review = false) {
     html: `<article tabindex="0" class="card${file ? '' : ' dim'}${review ? ' reviewing' : ''}" data-code="${esc(code)}" data-reel="${esc(s.id)}">
       <video class="media" data-src="${file || `/files/${urlPath(s.source)}`}" preload="none" muted loop playsinline></video>
       ${PLAY}${done && !post.everyone ? CHECK : ''}${pill}${tag.html}${original}
-      ${done ? caption(esc(song.name), name, save) : caption(secs(s.duration), name)}${review && done ? reviewBar(P) : ''}${failed ? failBar(r.id) : ''}
+      ${done ? caption(esc(song.name), name, save) : caption(secs(s.duration), name)}${review && done ? reviewBar(P) : ''}${failed ? failBar(reel && reel.username ? `@${reel.username}` : code, { render: r.id, hide: P.project.flow.some((i) => i.step === 'approve') }) : ''}
     </article>`,
   };
 }
@@ -182,7 +185,7 @@ function variantCard(P, item, review) {
     html: `<article tabindex="0" class="card${review ? ' reviewing' : ''}" data-code="${esc(code)}" data-variant="${v.id}">
       <video class="media" data-src="${file}" preload="none" muted loop playsinline></video>
       ${PLAY}${inFlight || posted.length ? '' : CHECK}${pill}<span class="pill tag" title="${esc(v.quote)}">${esc(v.recipe)}</span>${note.html}
-      ${caption(esc(v.quote), name, `<a class="save" href="${file}" download="${esc(v.file.split('/').pop())}" title="Download this video to your computer">Download</a>`)}${review && !posted.length && !inFlight ? reviewBar(P) : ''}
+      ${caption(esc(v.quote), name, `<a class="save" href="${file}" download="${esc(v.file.split('/').pop())}" title="Download this video to your computer">Download</a>`)}${review && !posted.length && !inFlight ? reviewBar(P, true) : ''}
     </article>`,
   };
 }
