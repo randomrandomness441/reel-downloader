@@ -657,13 +657,14 @@ export function paintBoard() {
   // the row of style tags, when this tab holds edited videos of more than one style
   const here = model.by.get(front) || [];
   const styles = tagsOf(here, tab);
+  // A filter from another tab means nothing here: drop it before anything is counted under it.
+  if (P.tag && !styles.includes(P.tag)) P.tag = '';
   // On the found tab: which searches the reels came from, and that a new search adds to them.
   const note = $('found-note');
   const listed = shown(P, front).length; // the reels under the filter in front
   const names = styles.length > 6 ? `${styles.slice(0, 6).join(', ')} and ${styles.length - 6} more` : styles.join(', ');
   note.hidden = !isFound(tab) || !here.length;
   note.textContent = `Showing ${count(listed, 'reel')}${names ? ` from: ${names}` : ''}. New searches are added to these; Clear results starts fresh.`;
-  if (P.tag && !styles.includes(P.tag)) P.tag = '';
   const all = here;
   const pretty = (r) => (isFound(tab) ? `#${r}` : r);
   $('tags').hidden = styles.length < 2;
