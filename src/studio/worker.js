@@ -89,7 +89,7 @@ class Studio {
     this.db = db || openDb(path.join(this.dataDir, 'studio.db'));
     this.codeOf = codeOf || (() => null);
     this.projects = projects || { all: () => [{ id: 1, slug: 'reel-remix' }], dir: () => this.downloadDir, rel: (_p, name) => name };
-    this.hooks = { arrived() {}, rendered() {}, unmade() {} };
+    this.hooks = { arrived() {}, rendered() {}, unmade() {} }; // unmade(pid, codes, stepIds): forget these steps
     this.ingesting = null;
     this.dirs = {
       songs: path.join(this.dataDir, 'songs'),
@@ -353,12 +353,13 @@ class Studio {
     const reels = db.q("SELECT * FROM reels WHERE stage='ready' AND queued=1").all();
     const songsBy = new Map();
     for (const song of db.q('SELECT * FROM songs').all()) songsBy.set(song.project_id, [...(songsBy.get(song.project_id) || []), song]);
-    if (!reels.length || !songsBy.size) return;
+    if (!reels.length) return;
     const existing = new Map(db.q('SELECT id, reel_id, song_id, reel_rev, song_rev, status FROM renders').all().map((r) => [`${r.reel_id}|${r.song_id}`, r]));
     let changed = false;
     tx(db, () => {
       for (const reel of reels) {
-        for (const song of songsBy.get(reel.project_id) || []) {
+        const songs = songsBy.get(reel.project_id) || [];
+        for (const song of songs) {
           const row = existing.get(`${reel.id}|${song.id}`);
           const p = media.planTiming(reel.duration, song.duration, song.start_offset, { cutLong: this.cutLong(reel.project_id) });
           // Nothing to do, unless a reel that was too long now fits (the project's setting changed).
@@ -378,8 +379,8 @@ class Studio {
           }
           changed = true;
         }
-        // The request is used up: a song added or changed later makes nothing for this reel.
-        db.q('UPDATE reels SET queued=0 WHERE id=?').run(reel.id);
+        // The request is used up: a song added or changed later makes nothing for this reel. A project with no song keeps the pick.
+        if (songs.length) db.q('UPDATE reels SET queued=0 WHERE id=?').run(reel.id);
       }
     });
     if (changed) this.changed();
@@ -468,6 +469,7 @@ class Studio {
   /** Throws away the edited videos of one made video: their rows (and any scheduled posts of them), then their files. */
   dropVariants(renderId) {
     const rows = this.db.q('SELECT id, file FROM variants WHERE render_id=?').all(renderId);
+    const owner = this.db.q('SELECT re.project_id, re.code FROM renders r JOIN reels re ON re.id=r.reel_id WHERE r.id=?').get(renderId);
     try {
       tx(this.db, () => {
         for (const v of rows) {
@@ -481,6 +483,8 @@ class Studio {
       return;
     }
     for (const v of rows) fs.rmSync(inside(this.outputDir, v.file), { force: true });
+    // Their quote and approve steps no longer hold: the next Edit quotes the new video.
+    if (rows.length && owner && owner.code) this.hooks.unmade(owner.project_id, [owner.code], ['quote', 'approve']);
   }
 
   /** Stops the running job if it belongs to this song or reel. */
@@ -493,7 +497,8 @@ class Studio {
   /* ---------- what the UI reads ---------- */
 
   /** Puts downloaded reels into the pipeline: each then gets a video with every song. */
-  queueReels(ids) {
+  queueReels(ids, projectId = 1) {
+    if (!this.songCount(projectId)) throw new UserError('Add a song first.');
     const db = this.db;
     let count = 0;
     tx(db, () => {
@@ -624,9 +629,14 @@ class Studio {
       keepOneHistory(this.db, where, [id]);
       dropNotHistory(this.db, where, [id]);
       this.db.q('DELETE FROM songs WHERE id=?').run(id);
+      // Reels left with no finished video of any song: their make and edit steps are forgotten (same transaction), so the next Edit makes and edits them again.
+      const orphaned = madeFrom.filter((code) => !this.db.q("SELECT 1 FROM renders r JOIN reels re ON re.id=r.reel_id WHERE re.project_id=? AND re.code=? AND r.status='done' AND r.output IS NOT NULL LIMIT 1").get(song.project_id, code));
+      try {
+        if (orphaned.length) this.hooks.unmade(song.project_id, orphaned, ['make', 'quote', 'approve']);
+      } catch (err) {
+        console.error('studio: could not forget the steps of a deleted song:', err.message); // the song is still deleted
+      }
     });
-    // The reels lost their videos: their make and edit steps are no longer done, so the next Edit makes and edits them again.
-    if (madeFrom.length) this.hooks.unmade(song.project_id, madeFrom);
     for (const o of outputs) fs.rmSync(inside(this.outputDir, o.output), { force: true });
     for (const v of edited) fs.rmSync(inside(this.outputDir, v.file), { force: true });
     fs.rmSync(inside(this.dataDir, song.file), { force: true });
